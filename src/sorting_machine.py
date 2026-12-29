@@ -1361,7 +1361,7 @@ class SortWorker(QThread):
                     )
                     continue
 
-                archive_root.mkdir(parents=True, exist_ok=True)
+                create_archive_root(connection, archive_root)
 
                 target = unique_directory_path(
                     archive_root / folder.name
@@ -1403,7 +1403,7 @@ class SortWorker(QThread):
                     f"Moved \u201c{folder.name}\u201d into {ARCHIVE_FOLDER_NAME}"
                 )
 
-            except (OSError, shutil.Error) as error:
+            except (OSError, shutil.Error, sqlite3.Error) as error:
                 # An inaccessible or locked folder is simply left alone.
                 skipped.append((folder.name, f"could not be moved: {error}"))
                 continue
@@ -1568,6 +1568,30 @@ class SortWorker(QThread):
 # BACKGROUND REVERSE-SORTING WORKER
 # =============================================================================
 
+
+def ensure_archive_tracking(connection: sqlite3.Connection) -> None:
+    """Track only directories whose creation this application witnessed."""
+    connection.execute("""CREATE TABLE IF NOT EXISTS owned_archives (
+        path TEXT PRIMARY KEY, device TEXT NOT NULL, inode TEXT NOT NULL)""")
+    connection.commit()
+
+
+def create_archive_root(connection: sqlite3.Connection, path: Path) -> None:
+    ensure_archive_tracking(connection)
+    try:
+        path.mkdir()
+    except FileExistsError:
+        return
+    identity = path.stat()
+    try:
+        connection.execute("INSERT OR REPLACE INTO owned_archives VALUES (?, ?, ?)",
+                           (str(path), str(identity.st_dev), str(identity.st_ino)))
+        connection.commit()
+    except sqlite3.Error:
+        connection.rollback()
+        path.rmdir()
+        raise
+
 class ReverseSortWorker(QThread):
     """
     Restore the files from one sorting batch in the background.
@@ -1684,6 +1708,9 @@ class ReverseSortWorker(QThread):
         restored_folders = 0
 
         for record_id, original_text, archived_text in self.archived_folders:
+            self.wait_while_paused()
+            if self.cancel_event.is_set():
+                break
             original = Path(original_text)
             archived = Path(archived_text)
 
@@ -1733,6 +1760,45 @@ class ReverseSortWorker(QThread):
 
         return restored_folders
 
+    def cleanup_archives(self, connection: sqlite3.Connection) -> int:
+        """Check this session's roots, including previously restored records."""
+        roots = {Path(row[0]).parent.parent for row in connection.execute(
+            "SELECT destination_path FROM sorting_history WHERE batch_id = ?",
+            (self.batch_id,))}
+        roots.update(Path(row[0]).parent.parent for row in connection.execute(
+            "SELECT archived_path FROM archived_folders WHERE batch_id = ?",
+            (self.batch_id,)))
+        removed = 0
+        ensure_archive_tracking(connection)
+        for root in roots:
+            archive = root / ARCHIVE_FOLDER_NAME
+            row = connection.execute(
+                "SELECT device, inode FROM owned_archives WHERE path = ?",
+                (str(archive),)).fetchone()
+            if row is None:
+                continue
+            try:
+                if is_path_redirect(archive):
+                    continue
+                identity = archive.stat()
+                if row != (str(identity.st_dev), str(identity.st_ino)):
+                    continue
+                # rmdir is the final authority, even if content changes now.
+                archive.rmdir()
+                removed += 1
+                connection.execute("DELETE FROM owned_archives WHERE path = ?", (str(archive),))
+                connection.commit()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                code = "archive_nonempty" if error.errno in (
+                    errno.ENOTEMPTY, errno.EEXIST) or getattr(error, "winerror", None) == 145 else "archive_cleanup"
+                self.problem_counts[code] = self.problem_counts.get(code, 0) + 1
+            except sqlite3.Error:
+                connection.rollback()
+                self.problem_counts["archive_cleanup"] = self.problem_counts.get("archive_cleanup", 0) + 1
+        return removed
+
     def run(self) -> None:
         restored = 0
         failed = 0
@@ -1752,10 +1818,6 @@ class ReverseSortWorker(QThread):
             # into the original tree instead of a freshly recreated one.
             restored_folders = self.restore_archived_folders(connection)
 
-            # The Archives folder itself is removed later if it ends up
-            # empty. remove_empty_folder only ever removes an empty folder.
-            for _, _, archived_text in self.archived_folders:
-                folders_to_cleanup.add(Path(archived_text).parent)
 
             total = len(self.moves)
 
@@ -1856,6 +1918,14 @@ class ReverseSortWorker(QThread):
                 if self.remove_empty_folder(folder):
                     removed_folders += 1
 
+            try:
+                removed_folders += self.cleanup_archives(connection)
+            except (OSError, sqlite3.Error):
+                self.problem_counts["archive_cleanup"] = self.problem_counts.get("archive_cleanup", 0) + 1
+            for _, original_text, archived_text in self.archived_folders:
+                if Path(archived_text).exists():
+                    code = diagnose_archived_folder(Path(original_text), Path(archived_text))
+                    self.problem_counts[code] = self.problem_counts.get(code, 0) + 1
             self.problems.emit(dict(self.problem_counts))
             self.completed.emit(
                 restored,
@@ -6130,6 +6200,16 @@ def session_summary(session: dict, mode: str) -> str:
 # diagnose_archived_folder has an entry here.
 
 UNDO_PROBLEMS = {
+    "archive_cleanup": (
+        "Archives cleanup failed",
+        "Files were restored, but the empty Archives folder could not be removed.",
+        "Check folder permissions and close programs using Archives before removing it if empty.",
+    ),
+    "archive_nonempty": (
+        "Archives still contains items",
+        "Archives was preserved because it contains folders or files.",
+        "Review the remaining items. They may belong to another session or have been added manually.",
+    ),
     "missing": (
         "No longer in its sorted folder",
         "The file was moved, renamed, or deleted after sorting, so there was nothing to bring back.",
@@ -8979,7 +9059,7 @@ class SortingMachine(QMainWindow):
             )
             html += (
                 f"<div style='margin-top:10px; color:{Theme.WARNING}; font-weight:600;'>"
-                "Why some files were not restored</div>"
+                "Undo problems</div>"
                 f"<div style='color:{Theme.MUTED};'>{reasons}</div>"
                 f"<div style='margin-top:6px; color:{Theme.FAINT};'>"
                 "Open this session's Details in Undo History for every file.</div>"
