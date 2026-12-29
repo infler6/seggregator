@@ -1,5 +1,5 @@
 """
-SORTING MACHINE 3.18
+SORTING MACHINE 3.19
 A Windows offline file organizer built with Python and PySide6.
 
 Version 3.8 is a full interface redesign: a dark, rounded, minimalist
@@ -177,7 +177,7 @@ from PySide6.QtWidgets import (
 # =============================================================================
 
 APP_NAME = "Sorting Machine"
-APP_VERSION = "3.18"
+APP_VERSION = "3.19"
 
 APP_ENTRY = Path(
     sys.executable if getattr(sys, "frozen", False) else __file__
