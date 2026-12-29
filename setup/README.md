@@ -32,3 +32,14 @@ Review the proposed destinations before confirming a sort. Start with copies of 
 ## Undo a sort
 
 Open **Undo History**, select the sorting session, and review the files before restoring them. Keep `sorting_history.db` so the app can find past sessions.
+
+## Test the Archives fix
+
+1. Install version 3.19 and reopen the app.
+2. Create a disposable folder containing sample.txt and an empty folder named Empty-Test. Let the app create Archives.
+3. Sort the folder. Confirm Empty-Test appears inside Archives.
+4. Undo that session. Confirm sample.txt and Empty-Test return and the empty Archives directory disappears.
+5. Repeat the sort and undo twice.
+6. Sort again, place keep.txt inside Archives, then undo. Archives and keep.txt must remain, and the undo result should report remaining items.
+
+The app preserves pre-existing Archives directories when it has no ownership record. Cleanup warnings appear in the immediate undo result. This update does not retroactively identify directories created by older versions.

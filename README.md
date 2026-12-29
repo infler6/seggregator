@@ -8,10 +8,17 @@ The ZIP includes the Windows installer, current source code, and build files. Ch
 
 | Inside the ZIP | What to open |
 | --- | --- |
-| Windows installer · v3.18 | [`setup/Sorting-Machine-Setup.exe`](setup/Sorting-Machine-Setup.exe?raw=true) · [Installation guide](setup/README.md) |
+| Windows installer · v3.19 | [`setup/Sorting-Machine-Setup.exe`](setup/Sorting-Machine-Setup.exe?raw=true) · [Installation guide](setup/README.md) |
 | Application source | [`src/sorting_machine.py`](src/sorting_machine.py) · [Run from source](DEVELOPMENT.md) |
-| Release details | [Changelog](CHANGELOG.md) · [v3.18 release](https://github.com/infler6/sorting-machine/releases/tag/v3.18) · [Installer checksum](https://github.com/infler6/sorting-machine/releases/download/v3.18/SHA256SUMS.txt) |
+| Release details | [Changelog](CHANGELOG.md) · [v3.19 release](https://github.com/infler6/sorting-machine/releases/tag/v3.19) · [Installer checksum](https://github.com/infler6/sorting-machine/releases/download/v3.19/SHA256SUMS.txt) |
 
+## Version 3.19
+
+Undo now removes empty Archives directories whose creation the app recorded, including when the session has no archived-folder records. Non-empty directories and unresolved archived folders are preserved. Cleanup failures appear in the undo result.
+
+Older Archives directories without ownership records remain preserved. Cleanup warnings are shown immediately and are not saved as separate history entries.
+
+[Website](https://www.sortmyfile.app/) · [Test the fix](setup/README.md#test-the-archives-fix) · [Regression tests](tests/test_archive_cleanup.py)
 ## Built with
 
 - **Python 3.12 and PySide6** power the Windows desktop app.
@@ -65,7 +72,7 @@ Select any filename or folder to open it on `main`. The [JSON inventory](docs/re
 - [`requirements.txt`](requirements.txt) — Pins PySide6, the desktop app dependency.
 - [`setup/`](setup/) — Windows download and end-user guide.
   - [`README.md`](setup/README.md) — Explains installation, checksum verification, sorting, and undo.
-  - [`Sorting-Machine-Setup.exe`](setup/Sorting-Machine-Setup.exe) — Windows installer copied from the published v3.18 release.
+  - [`Sorting-Machine-Setup.exe`](setup/Sorting-Machine-Setup.exe) — Windows installer copied from the published v3.19 release.
 - [`sorting-machine.spec`](sorting-machine.spec) — Configuration for a direct PyInstaller build.
 - [`src/`](src/) — Active application source.
   - [`sorting_machine.py`](src/sorting_machine.py) — Runs the UI, previews and sorts files, and restores moves.

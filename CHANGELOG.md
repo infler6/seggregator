@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v3.19
+
+- Fixed empty app-created Archives cleanup after undo, even without archived-folder records in the selected session.
+- Preserve non-empty and untracked Archives directories, report cleanup failures, and check cancellation before folder restoration.
+- Added eight filesystem regression tests. Windows build, installation and launch checks passed.
+- Updated the website and setup installer to version 3.19. Older untracked Archives directories remain preserved.
 
 - Organized the source, installer assets, and historical backups.
 - Added the Windows build-and-launch check and source, build, and release guides.
