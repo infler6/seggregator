@@ -29,3 +29,9 @@ The [Windows download and packaging update](https://github.com/infler6/sorting-m
 The root file list now surfaces the Windows build commands, dependency list, PyInstaller spec, and project and release guides.
 
 The original publisher kit was a local tool for the root-level layout. The current process uses the [Windows build guide](WINDOWS-BUILD.md), [GitHub Actions workflows](.github/workflows/), and [release runbook](RELEASE-PROCESS.md).
+
+## Version 3.19
+
+The v3.19 release includes the Archives undo cleanup fix from pull request #7. Both website download buttons and the setup folder use this installer. The application version is 3.19. Eight filesystem regression tests and the Windows installation and launch checks passed.
+
+[Release and checksum](https://github.com/infler6/sorting-machine/releases/tag/v3.19) · [Merged fix](https://github.com/infler6/sorting-machine/pull/7)

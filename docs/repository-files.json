@@ -54,6 +54,13 @@
       "RELEASE-PROCESS.md",
       "WINDOWS-BUILD.md",
       "docs/repository-files.json"
+    ],
+    "website": [
+      "index.html",
+      "indexupdatedsrmachine3.html"
+    ],
+    "tests": [
+      "tests/test_archive_cleanup.py"
     ]
   }
 }

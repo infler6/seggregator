@@ -120,3 +120,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe src/sorting_machine.py
 ```
 
+
+## Website and regression suite
+
+- [Live website](https://www.sortmyfile.app/) · [Homepage source](index.html) · [Standalone HTML copy](indexupdatedsrmachine3.html)
+- [Archives cleanup tests](tests/test_archive_cleanup.py) · [Test instructions](DEVELOPMENT.md#archives-regression-tests)
