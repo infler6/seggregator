@@ -1,0 +1,120 @@
+"""Filesystem regression tests without requiring the GUI runtime."""
+import ast
+import errno
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import threading
+import unittest
+from typing import Optional
+
+source = Path(__file__).parents[1] / "src" / "sorting_machine.py"
+tree = ast.parse(source.read_text(encoding="utf-8"))
+names = {"ensure_archive_tracking", "create_archive_root", "ReverseSortWorker",
+         "diagnose_archived_folder", "classify_move_error"}
+class Signal:
+    def __init__(self, *args): self.events = []
+    def emit(self, *args): self.events.append(args)
+class QThread: pass
+namespace = dict(globals(), ARCHIVE_FOLDER_NAME="Archives",
+                 is_path_redirect=lambda p: p.is_symlink() or p.is_junction())
+exec(compile(ast.Module(body=[n for n in tree.body if getattr(n, "name", "") in names],
+                        type_ignores=[]), str(source), "exec"), namespace)
+Worker = namespace["ReverseSortWorker"]
+
+class ArchiveCleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.db = self.root / "history.db"
+        self.connection = sqlite3.connect(self.db)
+        self.addCleanup(self.connection.close)
+        self.connection.executescript("""
+            CREATE TABLE sorting_history (id INTEGER PRIMARY KEY, batch_id TEXT,
+                original_path TEXT, destination_path TEXT, undone INTEGER);
+            CREATE TABLE archived_folders (id INTEGER PRIMARY KEY, batch_id TEXT,
+                original_path TEXT, archived_path TEXT, restored INTEGER);
+            CREATE TABLE undo_problems (record_id INTEGER PRIMARY KEY, batch_id TEXT,
+                code TEXT, detail TEXT, timestamp TEXT);
+        """)
+        self.connection.execute("INSERT INTO sorting_history VALUES (1, 'current', ?, ?, 0)",
+            (str(self.root / "a.txt"), str(self.root / "TXT" / "a.txt")))
+        self.connection.commit()
+        self.archive = self.root / "Archives"
+        self.worker = Worker(self.db, [], batch_id="current")
+
+    def own(self):
+        namespace["create_archive_root"](self.connection, self.archive)
+
+    def test_no_archive_records_and_repeated_cycles(self):
+        for _ in range(3):
+            self.own()
+            self.assertEqual(self.worker.cleanup_archives(self.connection), 1)
+            self.assertFalse(self.archive.exists())
+
+    def test_user_created_directory_survives(self):
+        self.archive.mkdir()
+        namespace["ensure_archive_tracking"](self.connection)
+        self.assertEqual(self.worker.cleanup_archives(self.connection), 0)
+        self.assertTrue(self.archive.exists())
+
+    def test_nonempty_other_session_and_user_content_survive(self):
+        self.own()
+        (self.archive / "other-session").mkdir()
+        (self.archive / "notes.txt").write_text("keep")
+        self.assertEqual(self.worker.cleanup_archives(self.connection), 0)
+        self.assertEqual((self.archive / "notes.txt").read_text(), "keep")
+        self.assertIn("archive_nonempty", self.worker.problem_counts)
+
+    def test_changed_identity_is_preserved(self):
+        self.own()
+        self.connection.execute("UPDATE owned_archives SET inode='different'")
+        self.connection.commit()
+        self.assertEqual(self.worker.cleanup_archives(self.connection), 0)
+        self.assertTrue(self.archive.exists())
+
+    def test_cleanup_failure_does_not_break_undo(self):
+        from unittest.mock import patch
+        self.own()
+        with patch.object(Path, "rmdir", side_effect=PermissionError("locked")):
+            self.worker.run()
+        self.assertIn("archive_cleanup", self.worker.problem_counts)
+        self.assertTrue(self.worker.completed.events)
+
+    def test_cancelled_undo_still_cleans_empty_archive(self):
+        self.own()
+        self.worker.moves = [(1, str(self.root / "a.txt"), str(self.root / "TXT/a.txt"), True)]
+        self.worker.request_cancel()
+        self.worker.run()
+        self.assertFalse(self.archive.exists())
+        self.assertTrue(self.worker.completed.events[-1][-1])
+
+    def test_collision_preserves_archived_folder_and_reports_it(self):
+        self.own()
+        original = self.root / "Work"
+        archived = self.archive / "Work"
+        original.mkdir()
+        archived.mkdir()
+        self.connection.execute("INSERT INTO archived_folders VALUES (1, 'current', ?, ?, 0)",
+                                (str(original), str(archived)))
+        self.connection.commit()
+        self.worker.archived_folders = [(1, str(original), str(archived))]
+        self.worker.run()
+        self.assertTrue(archived.is_dir())
+        self.assertTrue(original.is_dir())
+        self.assertIn("folder_occupied", self.worker.problem_counts)
+
+    def test_file_restore_and_archive_cleanup(self):
+        self.own()
+        (self.root / "TXT").mkdir()
+        (self.root / "TXT/a.txt").write_text("original")
+        self.worker.moves = [(1, str(self.root / "a.txt"), str(self.root / "TXT/a.txt"), True)]
+        self.worker.run()
+        self.assertEqual((self.root / "a.txt").read_text(), "original")
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(self.connection.execute("SELECT undone FROM sorting_history").fetchone()[0], 1)
+
+if __name__ == "__main__":
+    unittest.main()
