@@ -1,7 +1,7 @@
 # Feature: Themes, settings and motion
 
 ## Status
-Existing with accessibility gaps. D03 accepts the window/DPI, focus, contrast and reduced-motion requirements in the [design guide](../design/README.md); implementation remains pending. Existing status refers to observed baseline behavior, not completion of those requirements.
+Existing with P14–P16 settings, reduced-motion and focus improvements under review. Windows DPI, keyboard and Narrator checks remain pending.
 
 ## User outcome
 Choose device or one of six themes and select slide/fade speed.
@@ -40,7 +40,7 @@ Desktop operations run under the current OS user's permissions. Filesystem-chang
 - The 1100 × 720 minimum and 100–200% scaling matrix keep primary controls and dialog actions reachable.
 
 ## Verification
-No full settings/GUI suite exists. Proposed checks cover every theme, save denial, DPI scaling and Windows animation preference.
+`tests/test_settings.py` covers malformed/unknown settings, restart persistence, failed replace, and the `system`/`reduced`/`full` motion preference. Offscreen tests check immediate progress and page changes. The Windows animation setting always takes precedence, and reduced motion suppresses decorative transitions while retaining status updates. Confirmation and list focus checks are in `tests/test_settings.py` and `tests/test_file_workflow.py`. Live DPI, all-theme focus and Narrator verification remain pending.
 
 The existing filesystem suite runs from repository root with `python -m unittest discover -s tests -v`. It covers only the cases described in [the test source](../../tests/test_archive_cleanup.py). A pass is not evidence that all acceptance criteria in this guide are satisfied. GUI checks require a configured desktop development environment.
 

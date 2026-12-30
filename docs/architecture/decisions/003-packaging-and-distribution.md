@@ -20,7 +20,7 @@ No workflow changes occur in this stage. Future changes must preserve installer 
 
 ## D04 website source and URL compatibility
 
-Use root `index.html` as the canonical deployable website page. `indexupdatedsrmachine3.html` is a compatibility copy and must show equivalent content and the same installer target while that public URL remains in use. Do not hand-edit the two pages independently. P17 must introduce an editable source and deterministic build/copy command that generates both outputs, then compare their bytes or documented intentional differences. Until P17 exists, update the canonical page first and copy it to the compatibility path. Preserve both root URLs during deployment. The observed v3.19 pages link to the versioned GitHub Release installer asset; P18 must test both buttons and both URLs in a browser and by HTTP response.
+Use root `index.html` as the canonical deployable website page. `indexupdatedsrmachine3.html` is a compatibility copy and must show equivalent content and the same installer target while that public URL remains in use. Edit `site/source.html`, then run `python tools/build_site.py` to generate both outputs; `--check` compares their bytes. Do not hand-edit the two pages independently. Preserve both root URLs during deployment. The v3.19 pages link to the versioned GitHub Release installer asset; P18 tests both buttons and both URLs in a browser and by HTTP response. The review branch has passed local checks, while deployed URL verification remains open.
 
 ## D04 signing policy
 

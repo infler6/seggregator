@@ -2603,7 +2603,11 @@ def save_settings(settings: dict) -> bool:
             json.dump(settings, handle, indent=2)
         os.replace(temporary, SETTINGS_PATH)
         return True
-    except OSError:
+    except (OSError, TypeError, ValueError):
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
         return False
 
 
@@ -2883,10 +2887,28 @@ QPushButton#LinkButton:hover {
     color: @TEXT@;
 }
 
+QPushButton#Primary:focus {
+    border: 2px solid @ON_ACCENT@;
+}
+
+QPushButton#Ghost:focus, QPushButton#Pill:focus,
+QPushButton#DetailsButton:focus, QPushButton#AccentSmall:focus,
+QPushButton#IconButton:focus, QPushButton#LinkButton:focus {
+    border: 2px solid @ACCENT@;
+}
+
+QPushButton#HeroButton:focus {
+    border: 2px solid @HERO_INK@;
+}
+
 QListView {
     background: transparent;
-    border: none;
-    outline: none;
+    border: 2px solid transparent;
+    border-radius: 12px;
+}
+
+QListView:focus {
+    border: 2px solid @ACCENT@;
 }
 
 QScrollArea {
@@ -3919,13 +3941,16 @@ class ProgressTrack(QWidget):
 
     def set_indeterminate(self, enabled: bool) -> None:
         self._indeterminate = enabled
-        if enabled:
+        if enabled and Motion.active():
             self._spinner.start()
         else:
             self._spinner.stop()
         self.update()
 
     def _advance(self) -> None:
+        if not Motion.active():
+            self._spinner.stop()
+            return
         self._phase = (self._phase + 0.022) % 1.0
         self.update()
 
@@ -4014,18 +4039,25 @@ class Motion:
     STYLE = "slide"
     SPEED_NAME = "normal"
     SPEED = 1.0
+    REDUCED_CHOICES = ("system", "reduced", "full")
+    REDUCED_CHOICE = "system"
     _suppressed = 0
 
     @classmethod
-    def configure(cls, style: str, speed_name: str) -> None:
+    def configure(cls, style: str, speed_name: str, reduced_choice: str = "system") -> None:
         cls.STYLE = style if style in cls.STYLES else "slide"
         cls.SPEED_NAME = speed_name if speed_name in cls.SPEEDS else "normal"
         cls.SPEED = cls.SPEEDS[cls.SPEED_NAME]
+        cls.REDUCED_CHOICE = reduced_choice if reduced_choice in cls.REDUCED_CHOICES else "system"
+
+    @classmethod
+    def reduced(cls) -> bool:
+        return cls.REDUCED_CHOICE == "reduced" or windows_prefers_reduced_motion()
 
     @classmethod
     def active(cls) -> bool:
         """Motion is not paused (it is paused while a theme redraws)."""
-        return cls._suppressed == 0
+        return cls._suppressed == 0 and not cls.reduced()
 
     @classmethod
     def ms(cls, base: float) -> int:
@@ -4065,18 +4097,22 @@ def motion_choice_from(settings: dict) -> tuple[str, str]:
     """
     The saved motion style and speed, with sensible defaults. Without a
     saved style (or with "off" saved by version 3.13 to 3.15, which had an
-    Off choice), Slide is used, or the gentler Fade when Windows
-    "Animation effects" is turned off.
+    Off choice), Slide is used. Reduced motion is handled separately.
     """
     style = settings.get("motion")
     if style not in Motion.STYLES:
-        style = "fade" if windows_prefers_reduced_motion() else "slide"
+        style = "slide"
 
     speed = settings.get("motion_speed")
     if speed not in Motion.SPEEDS:
         speed = "normal"
 
     return style, speed
+
+
+def reduced_choice_from(settings: dict) -> str:
+    choice = settings.get("reduced", "system")
+    return choice if choice in Motion.REDUCED_CHOICES else "system"
 
 
 # How each kind of control reacts: the colour of its glow, how strong the
@@ -4143,6 +4179,7 @@ class MotionLayer(QWidget):
                 kind == QEvent.Type.MouseButtonPress
                 and event.button() == Qt.MouseButton.LeftButton
                 and watched.isEnabled()
+                and Motion.active()
             ):
                 self._ripples.append((QPointF(event.position()), self._clock.elapsed()))
                 if not self._ripple_timer.isActive():
@@ -4179,6 +4216,11 @@ class MotionLayer(QWidget):
         self._hover_animation.start()
 
     def _advance_ripples(self) -> None:
+        if not Motion.active():
+            self._ripples.clear()
+            self._ripple_timer.stop()
+            self.update()
+            return
         now = self._clock.elapsed()
         duration = Motion.ms(self.RIPPLE_MS)
         self._ripples = [(centre, start) for centre, start in self._ripples if now - start < duration]
@@ -4187,6 +4229,8 @@ class MotionLayer(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:
+        if not Motion.active():
+            return
         if self._hover <= 0.002 and not self._ripples:
             return
 
@@ -5117,7 +5161,7 @@ class NoticeDialog(RoundedDialog):
 
         self.body.addSpacing(4)
         self.body.addLayout(buttons)
-        default = cancel if cancel is not None and kind == "warning" else confirm
+        default = cancel if cancel is not None else confirm
         confirm.setAutoDefault(default is confirm)
         default.setDefault(True)
         default.setFocus()
@@ -5134,9 +5178,12 @@ class NoticeDialog(RoundedDialog):
         kind: str = "question",
     ) -> bool:
         """Ask a yes-or-no question. Returns True when confirmed."""
+        previous_focus = QApplication.focusWidget()
         dialog = cls(parent, kind, title, message, details, confirm_text, "Cancel")
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         dialog.deleteLater()
+        if previous_focus is not None and shiboken6.isValid(previous_focus):
+            previous_focus.setFocus()
         return accepted
 
     @classmethod
@@ -5149,9 +5196,12 @@ class NoticeDialog(RoundedDialog):
         details: str = "",
     ) -> None:
         """Show information, a warning, or an error."""
+        previous_focus = QApplication.focusWidget()
         dialog = cls(parent, kind, title, message, details)
         dialog.exec()
         dialog.deleteLater()
+        if previous_focus is not None and shiboken6.isValid(previous_focus):
+            previous_focus.setFocus()
 
 
 def summary_table_html(rows: list[tuple[str, str, Optional[str]]]) -> str:
@@ -6026,19 +6076,25 @@ class ItemListModel(QAbstractListModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             return item.get("tooltip")
 
+        if role == Qt.ItemDataRole.DisplayRole:
+            return item.get("name") or item.get("title")
+
         if role == Qt.ItemDataRole.AccessibleTextRole:
             return item.get("tooltip") or item.get("name")
 
         return None
 
 
-def paint_card_background(painter: QPainter, rect: QRectF, hovered: bool) -> None:
+def paint_card_background(painter: QPainter, rect: QRectF, hovered: bool, focused: bool = False) -> None:
     """The translucent rounded card used for list items."""
     path = QPainterPath()
     path.addRoundedRect(rect, 16, 16)
     painter.fillPath(path, QColor(Theme.LIST_CARD_HOVER if hovered else Theme.LIST_CARD))
     painter.setPen(QPen(QColor(Theme.LIST_CARD_BORDER), 1))
     painter.drawPath(path)
+    if focused:
+        painter.setPen(QPen(QColor(Theme.ACCENT), 2))
+        painter.drawPath(path)
 
 
 def paint_pill(
@@ -6108,7 +6164,8 @@ class FileCardDelegate(QStyledItemDelegate):
 
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         card = QRectF(option.rect).adjusted(2, 5, -10, -5)
-        paint_card_background(painter, card, hovered)
+        paint_card_background(painter, card, hovered,
+                              bool(option.state & QStyle.StateFlag.State_HasFocus))
 
         paint_icon(painter, "file", QRectF(card.left() + 18, card.top() + 15, 20, 20), Theme.ACCENT_SOFT)
 
@@ -6562,7 +6619,9 @@ class ProblemListDelegate(QStyledItemDelegate):
             return
 
         card = rect.adjusted(2, 4, -10, -4)
-        paint_card_background(painter, card, bool(option.state & QStyle.StateFlag.State_MouseOver))
+        paint_card_background(painter, card,
+                              bool(option.state & QStyle.StateFlag.State_MouseOver),
+                              bool(option.state & QStyle.StateFlag.State_HasFocus))
 
         icon = "folder" if item.get("is_folder") else "file"
         paint_icon(painter, icon, QRectF(card.left() + 14, card.top() + 13, 18, 18), Theme.ACCENT_SOFT)
@@ -6671,6 +6730,7 @@ class ProblemsDialog(RoundedDialog):
                 })
 
         view, model = make_card_list(ProblemListDelegate)
+        view.setAccessibleName("Undo problems and full paths")
         model.set_items(rows)
         view.setMinimumHeight(min(440, 60 + len(rows) * 70))
         view.setMaximumHeight(460)
@@ -7018,8 +7078,8 @@ def make_card_list(delegate_factory) -> tuple[QListView, ItemListModel]:
     view.setModel(model)
     view.setItemDelegate(delegate_factory(view))
     view.setMouseTracking(True)
-    view.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-    view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    view.setFocusPolicy(Qt.FocusPolicy.TabFocus)
     view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
     view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     view.setResizeMode(QListView.ResizeMode.Adjust)
@@ -7621,6 +7681,7 @@ class AnalysisPage(QWidget):
         self._entrance_pending = False
 
         self.files_view, self.files_model = make_card_list(FileCardDelegate)
+        self.files_view.setAccessibleName("Files and planned destinations")
         self.stack.addWidget(self.files_view)
         layout.addWidget(self.stack, 1)
 
@@ -8359,6 +8420,7 @@ class SettingsPage(QWidget):
 
     theme_chosen = Signal(str)
     motion_chosen = Signal(str, str)
+    reduced_chosen = Signal(str)
 
     MOTION_STYLES = (
         ("slide", "Slide", "Pages slide across, solid, like turning a page. Buttons glow and ripple when clicked."),
@@ -8375,12 +8437,14 @@ class SettingsPage(QWidget):
         device_key: str,
         motion_style: str = "slide",
         motion_speed: str = "normal",
+        reduced_choice: str = "system",
         parent=None,
     ):
         super().__init__(parent)
         self.cards: dict[str, ThemeCard] = {}
         self._motion_style = motion_style
         self._motion_speed = motion_speed
+        self._reduced_choice = reduced_choice
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 22, 30, 22)
@@ -8493,10 +8557,27 @@ class SettingsPage(QWidget):
         for key, button in self.speed_buttons.items():
             button.clicked.connect(lambda _=False, chosen=key: self._choose_motion(self._motion_style, chosen))
 
+        layout.addWidget(make_label("ANIMATION", 11, QFont.Weight.Bold, Theme.FAINT))
+        reduced_row = QHBoxLayout()
+        reduced_row.setSpacing(10)
+        self.reduced_buttons: dict[str, QPushButton] = {}
+        reduced_group = QButtonGroup(self)
+        reduced_group.setExclusive(True)
+        for key, title in (("system", "Follow Windows"), ("reduced", "Reduce motion"), ("full", "Full motion")):
+            button = make_button(title, "Pill")
+            button.setCheckable(True)
+            button.setChecked(key == self._reduced_choice)
+            button.clicked.connect(lambda _=False, chosen=key: self.reduced_chosen.emit(chosen))
+            reduced_group.addButton(button)
+            self.reduced_buttons[key] = button
+            reduced_row.addWidget(button)
+        reduced_row.addStretch()
+        layout.addLayout(reduced_row)
+
         if windows_prefers_reduced_motion():
             layout.addWidget(make_label(
-                "Windows animation effects are turned off, so Sorting Machine starts with Fade, "
-                "the gentler style, until you choose otherwise here.",
+                "Windows animation effects are turned off, so decorative motion stays reduced "
+                "even if Full motion is selected here.",
                 12, color=Theme.FAINT, wrap=True,
             ))
 
@@ -8565,7 +8646,7 @@ class SortingMachine(QMainWindow):
         self.settings = settings if settings is not None else load_settings()
         self.theme_choice = theme_choice_from(self.settings)
         # Motion first: the stylesheet depends on whether motion is on.
-        Motion.configure(*motion_choice_from(self.settings))
+        Motion.configure(*motion_choice_from(self.settings), reduced_choice_from(self.settings))
         activate_theme(self.theme_choice)
         self._theme_pending = False
 
@@ -8650,12 +8731,14 @@ class SortingMachine(QMainWindow):
             detect_device_scheme(),
             Motion.STYLE,
             Motion.SPEED_NAME,
+            Motion.REDUCED_CHOICE,
         )
         self.pages.addWidget(self.settings_page)
         self.settings_page.theme_chosen.connect(self.choose_theme)
         for page in (self.landing, self.analysis, self.history_page, self.undo_page):
             page.mode_toggle.mode_chosen.connect(self.choose_theme)
         self.settings_page.motion_chosen.connect(self.choose_motion)
+        self.settings_page.reduced_chosen.connect(self.choose_reduced_motion)
         self.pages.settled.connect(self._page_settled)
 
         self.sidebar.page_requested.connect(self.show_page)
@@ -9446,7 +9529,18 @@ class SortingMachine(QMainWindow):
             )
 
         # Takes effect on the very next movement; nothing is rebuilt.
-        Motion.configure(style, speed)
+        Motion.configure(style, speed, reduced_choice_from(self.settings))
+
+    def choose_reduced_motion(self, choice: str) -> None:
+        """Save the motion preference; the Windows setting still takes priority."""
+        self.settings["reduced"] = choice if choice in Motion.REDUCED_CHOICES else "system"
+        if not save_settings(self.settings):
+            NoticeDialog.inform(
+                self, "warning", "Motion preference not saved",
+                f"The change is applied now, but {SETTINGS_PATH.name} could not be written, "
+                "so it will not be remembered next time.",
+            )
+        Motion.configure(Motion.STYLE, Motion.SPEED_NAME, reduced_choice_from(self.settings))
 
     def choose_theme(self, choice: str) -> None:
         """A theme card was clicked on the Settings page."""

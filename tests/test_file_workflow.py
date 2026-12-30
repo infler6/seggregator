@@ -347,6 +347,17 @@ class WorkflowWidgetTests(unittest.TestCase):
         self.assertEqual(set(page.cards), {"B"})
         page.deleteLater()
 
+    def test_preview_list_is_keyboard_focusable_with_full_paths(self):
+        page = app.AnalysisPage()
+        view = page.files_view
+        self.assertEqual(view.focusPolicy(), app.Qt.FocusPolicy.TabFocus)
+        self.assertEqual(view.accessibleName(), "Files and planned destinations")
+        page.files_model.set_items([{"name": "a.txt", "tooltip": "C:/a.txt\n→ C:/TXT/a.txt"}])
+        index = page.files_model.index(0)
+        self.assertEqual(page.files_model.data(index, app.Qt.ItemDataRole.DisplayRole), "a.txt")
+        self.assertIn("C:/TXT/a.txt", page.files_model.data(index, app.Qt.ItemDataRole.AccessibleTextRole))
+        page.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
