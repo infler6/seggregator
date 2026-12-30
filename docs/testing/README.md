@@ -4,7 +4,7 @@ Stage 9 documents testing for baseline f86bf1332d08228214d67c92a3c668b84a821f61 
 
 Read [setup](../setup/README.md), [feature guides](../features/README.md), [implementation plan](../plan/README.md), [database](../database/README.md) and [design rules](../design/README.md).
 
-P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. The expanded P03–P08 suite has 34 tests: 33 passed and one real-symlink case skipped locally under Python 3.12.16 because this account cannot create symlinks. Offscreen checks opened the Sorting Machine 3.19 window with disposable storage, constructed a cleanup-warning ProblemsDialog with the full Archives path, and scanned a disposable folder without changing its file bytes. Installed GUI checks and a run of the changed workflows on GitHub remain required before these tasks are marked Done.
+P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. P09–P13 add `tests/test_file_workflow.py` with disposable scan, sort, archive, history and analysis fixtures and offscreen Qt page checks. The local Python 3.12 suite now runs 48 tests: 47 pass and one real-symlink case is skipped because this account cannot create symlinks. Installed GUI checks and a run of the changed workflows on GitHub remain required before these tasks are marked Done.
 
 ## Existing tests and limits
 
@@ -63,14 +63,14 @@ Permission-denial and low-space tests should use controlled disposable environme
 | Feature / critical acceptance | Existing evidence | Proposed tests / plan task |
 | --- | --- | --- |
 | Folder scan is read-only; invalid roots rejected | P08 scanner/controller fixtures and one production-worker disposable scan | Manual keyboard/drop, real denied-access and long-scan cancellation checks remain; P08 |
-| Preview destinations deterministic and readable | Source inspection only | Mixed-case/extensionless inputs, duplicate destinations, changed preview inputs; P09 |
+| Preview destinations deterministic and readable | Repeated mixed-case/extensionless/collision scan and preview-to-recorded-move fixture | On-screen full-path review and changed preview inputs; P09 |
 | Confirmed sort preserves content on failure | No full sort integration suite | Actual move/history sequence, collision, commit failure and compensation; P10 |
 | Archiving preserves non-empty/untracked content | Targeted cleanup tests | Actual archive creation, nested structure, ignored files and two real sessions; P06/P10 |
 | Undo restores exact batch and leaves collisions | File restoration and folder collision cases | Partial/cancelled undo, missing paths, commit failure, repeated undo and cross-session isolation; P05/P06 |
 | Diagnostics explain remaining items | Count assertions only | Current-state precedence, literal path rendering, persistence if selected; P07 |
-| History totals/order/filters match records | No committed coverage | Production-schema query fixtures and refresh-error UI; P12 |
-| Pause/cancel/close preserve completed work | Pre-cancelled undo only | Paused cancellation, duplicate start, fatal worker exit, close while busy; P11 |
-| Analysis chart/table totals agree | No committed coverage | Zero/one/many category aggregation and partial outcomes; P13 |
+| History totals/order/filters match records | Disposable production-schema batch fixtures and offscreen filter; refresh error preserves prior sessions | Live keyboard filtering and CI; P12 |
+| Pause/cancel/close preserve completed work | Paused pre-cancelled sort and registered-worker busy guard | Live pause/resume, close while busy and fatal worker exit; P11 |
+| Analysis chart/table totals agree | Zero/one/many aggregation, Others reconciliation, partial inputs and offscreen accessible text | Minimum-size/DPI/Narrator checks; P13 |
 | Appearance persists and remains accessible | Offscreen startup only | Restart, malformed settings, save denial, theme/DPI/focus and motion checks; P14–P16 |
 | Storage migrates and backs up correctly | Stage 4 temporary probes | Maintain legacy fixtures, repeated initialization, backup failure and corruption recovery; P03/P04 |
 | Installer runs and upgrades compatibly | Existing CI install/launch smoke | Upgrade with representative history/settings; source/package parity and signing if selected; P19/P20 |

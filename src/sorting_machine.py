@@ -1159,8 +1159,10 @@ class ScanWorker(QThread):
                         name,
                     )
                 ]
+                # Keep collision numbering stable across repeated scans.
+                directories.sort(key=lambda name: (name.casefold(), name))
 
-                for filename in filenames:
+                for filename in sorted(filenames, key=lambda name: (name.casefold(), name)):
                     if self.cancel_event.is_set():
                         cancelled = True
                         break
@@ -1187,14 +1189,14 @@ class ScanWorker(QThread):
                             reserved,
                         )
 
-                        reserved.add(normalized_path(destination))
-
                         # Do not propose a move for a file we could not read.
                         try:
                             size = source.stat().st_size
                         except OSError as error:
                             errors.append(f"{source}: {error}")
                             continue
+
+                        reserved.add(normalized_path(destination))
 
                         files.append(
                             {
@@ -1423,15 +1425,23 @@ class SortWorker(QThread):
                     )
                     connection.commit()
 
-                except sqlite3.Error:
-                    connection.rollback()
+                except sqlite3.Error as history_error:
+                    try:
+                        connection.rollback()
+                    except sqlite3.Error:
+                        pass
 
                     # Best-effort rollback so the folder stays tracked.
                     if target.exists() and not folder.exists():
-                        shutil.move(
-                            str(target),
-                            str(folder),
-                        )
+                        try:
+                            shutil.move(str(target), str(folder))
+                        except (OSError, shutil.Error) as restore_error:
+                            skipped.append((
+                                folder.name,
+                                f"history save failed ({history_error}); folder remains at "
+                                f"{target}; original path: {folder}; restore error: {restore_error}",
+                            ))
+                            continue
                     skipped.append(
                         (folder.name, "history could not be saved")
                     )
@@ -1505,13 +1515,23 @@ class SortWorker(QThread):
             )
             connection.commit()
 
-        except Exception:
-            connection.rollback()
+        except Exception as history_error:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
 
-            # Best-effort rollback if the history insert fails.
+            # A failed commit must not leave an unrecorded move unnoticed.
             if destination.exists() and not source.exists():
-                source.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(destination), str(source))
+                try:
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(destination), str(source))
+                except (OSError, shutil.Error) as restore_error:
+                    raise RuntimeError(
+                        f"History save failed and the file could not be restored. "
+                        f"Find it at {destination}; original path: {source}. "
+                        f"Restore error: {restore_error}"
+                    ) from history_error
 
             raise
 
@@ -2155,13 +2175,10 @@ class HistoryRefreshWorker(QThread):
 
             # Reasons recorded by earlier undo runs (version 3.11 and later).
             recorded_problems: dict[int, tuple[str, str]] = {}
-            try:
-                for record_id, code, detail in connection.execute(
-                    "SELECT record_id, code, detail FROM undo_problems"
-                ).fetchall():
-                    recorded_problems[record_id] = (code, detail or "")
-            except sqlite3.Error:
-                pass
+            for record_id, code, detail in connection.execute(
+                "SELECT record_id, code, detail FROM undo_problems"
+            ).fetchall():
+                recorded_problems[record_id] = (code, detail or "")
 
             cleanup_warnings: dict[str, list[tuple[str, str, str]]] = {}
             for batch_id, archive_path, code, detail in connection.execute(
@@ -3230,6 +3247,16 @@ def chart_rows(rows: list[dict]) -> list[dict]:
         )
 
     return shown
+
+
+def category_summary_text(rows: list[dict]) -> str:
+    """Text equivalent for the painted category charts and breakdown."""
+    if not rows:
+        return "No files in this analysis."
+    return "; ".join(
+        f"{row['name']}: {row['files']} files, {format_size(row['size'])}"
+        for row in rows
+    )
 
 
 # =============================================================================
@@ -5999,6 +6026,9 @@ class ItemListModel(QAbstractListModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             return item.get("tooltip")
 
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            return item.get("tooltip") or item.get("name")
+
         return None
 
 
@@ -7718,6 +7748,12 @@ class AnalysisPage(QWidget):
         self.bar_chart.set_rows(shown, animate)
         self.donut_chart.set_rows(shown, animate)
         self.breakdown.set_rows(stats, animate)
+        self.bar_chart.setAccessibleName("Size by Category")
+        self.bar_chart.setAccessibleDescription(category_summary_text(shown))
+        self.donut_chart.setAccessibleName("Files by Category")
+        self.donut_chart.setAccessibleDescription(category_summary_text(shown))
+        self.breakdown.setAccessibleName("Category breakdown")
+        self.breakdown.setAccessibleDescription(category_summary_text(stats))
 
         cards = []
         for item in items:
@@ -8655,10 +8691,11 @@ class SortingMachine(QMainWindow):
         return self.reverse_worker is not None and self.reverse_worker.isRunning()
 
     def history_is_running(self) -> bool:
-        return self.history_worker is not None and self.history_worker.isRunning()
+        return self.history_worker is not None
 
     def busy(self) -> bool:
-        return self.operation_is_running() or self.reverse_is_running()
+        # Workers are registered before their deferred start callback runs.
+        return self.worker is not None or self.reverse_worker is not None
 
     def update_undo_button(self) -> None:
         """Each session card has its own Undo button. All wait while busy."""
