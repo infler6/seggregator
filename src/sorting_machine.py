@@ -805,7 +805,7 @@ class DatabaseManager:
             )}
             needs_upgrade = (
                 not {"undone", "created_folder"}.issubset(existing_columns)
-                or not {"archived_folders", "undo_problems"}.issubset(tables)
+                or not {"archived_folders", "undo_problems", "archive_cleanup_problems"}.issubset(tables)
             )
             if needs_upgrade:
                 backup_path = self.backup("before-upgrade")
@@ -900,6 +900,13 @@ class DatabaseManager:
         )
 
         self.add_undo_problems_table()
+        self.connection.execute("""CREATE TABLE IF NOT EXISTS archive_cleanup_problems (
+            batch_id TEXT NOT NULL,
+            archive_path TEXT NOT NULL,
+            code TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            timestamp TEXT NOT NULL,
+            PRIMARY KEY (batch_id, archive_path))""")
 
     def add_undo_problems_table(self) -> None:
         """
@@ -1704,6 +1711,26 @@ class ReverseSortWorker(QThread):
         except sqlite3.Error:
             connection.rollback()
 
+    @staticmethod
+    def record_archive_warning(connection: sqlite3.Connection, batch_id: str,
+                               archive: Path, code: str, detail: str) -> None:
+        """Keep an unresolved Archives cleanup warning across restarts."""
+        try:
+            connection.execute("""INSERT OR REPLACE INTO archive_cleanup_problems
+                (batch_id, archive_path, code, detail, timestamp)
+                VALUES (?, ?, ?, ?, ?)""",
+                (batch_id, str(archive), code, detail, timestamp_now()))
+            connection.commit()
+        except sqlite3.Error:
+            connection.rollback()
+
+    @staticmethod
+    def clear_archive_warnings(connection: sqlite3.Connection, archive: Path) -> None:
+        """A removed Archives folder resolves warnings from every session."""
+        connection.execute("DELETE FROM archive_cleanup_problems WHERE archive_path = ?",
+                           (str(archive),))
+        connection.commit()
+
     def request_cancel(self) -> None:
         """Request cancellation between file restores."""
         self.cancel_event.set()
@@ -1834,15 +1861,25 @@ class ReverseSortWorker(QThread):
                 removed += 1
                 connection.execute("DELETE FROM owned_archives WHERE path = ?", (str(archive),))
                 connection.commit()
+                self.clear_archive_warnings(connection, archive)
             except FileNotFoundError:
+                self.clear_archive_warnings(connection, archive)
                 continue
             except OSError as error:
                 code = "archive_nonempty" if error.errno in (
                     errno.ENOTEMPTY, errno.EEXIST) or getattr(error, "winerror", None) == 145 else "archive_cleanup"
                 self.problem_counts[code] = self.problem_counts.get(code, 0) + 1
+                self.record_archive_warning(connection, self.batch_id, archive, code, str(error))
             except sqlite3.Error:
                 connection.rollback()
                 self.problem_counts["archive_cleanup"] = self.problem_counts.get("archive_cleanup", 0) + 1
+                self.record_archive_warning(connection, self.batch_id, archive, "archive_cleanup", "History update failed")
+            except ValueError as error:
+                self.problem_counts["archive_cleanup"] = self.problem_counts.get("archive_cleanup", 0) + 1
+                self.record_archive_warning(connection, self.batch_id, archive, "archive_cleanup", str(error))
+            except Exception as error:
+                self.problem_counts["archive_cleanup"] = self.problem_counts.get("archive_cleanup", 0) + 1
+                self.record_archive_warning(connection, self.batch_id, archive, "archive_cleanup", str(error))
         return removed
 
     def run(self) -> None:
@@ -2013,6 +2050,7 @@ class HistoryRefreshWorker(QThread):
         undone_count: int,
         recorded_problems: dict[int, tuple[str, str]],
         archived_left: list[tuple[str, str]],
+        cleanup_warnings: list[tuple[str, str, str]] = (),
     ) -> Optional[dict]:
         """
         Explain what an undo left behind, or None when nothing needs it.
@@ -2024,9 +2062,9 @@ class HistoryRefreshWorker(QThread):
         """
         total = len(batch_records)
         has_recorded = any(row[0] in recorded_problems for row in batch_records)
-        started = undone_count > 0 or has_recorded
+        started = undone_count > 0 or has_recorded or bool(cleanup_warnings)
 
-        if not started or (undone_count == total and not archived_left):
+        if not started or (undone_count == total and not archived_left and not cleanup_warnings):
             return None
 
         files = []
@@ -2062,6 +2100,17 @@ class HistoryRefreshWorker(QThread):
                 "code": code,
                 "original": original_text,
                 "archived": archived_text,
+            })
+
+        for archive_path, code, detail in cleanup_warnings:
+            counts[code] = counts.get(code, 0) + 1
+            folders.append({
+                "name": Path(archive_path).name,
+                "code": code,
+                "detail": detail,
+                "original": str(Path(archive_path).parent),
+                "archived": archive_path,
+                "cleanup": True,
             })
 
         if not files and not folders:
@@ -2109,6 +2158,14 @@ class HistoryRefreshWorker(QThread):
                     recorded_problems[record_id] = (code, detail or "")
             except sqlite3.Error:
                 pass
+
+            cleanup_warnings: dict[str, list[tuple[str, str, str]]] = {}
+            for batch_id, archive_path, code, detail in connection.execute(
+                "SELECT batch_id, archive_path, code, detail FROM archive_cleanup_problems"
+            ).fetchall():
+                cleanup_warnings.setdefault(batch_id, []).append(
+                    (archive_path, code, detail or "")
+                )
 
             # Archived folders that are still in Archives, per session.
             folders_still_archived: dict[str, list[tuple[str, str]]] = {}
@@ -2173,7 +2230,13 @@ class HistoryRefreshWorker(QThread):
                         undone_count += 1
 
                 total_files = len(batch_records)
-                if undone_count == total_files:
+                batch_warnings = cleanup_warnings.get(batch_id, [])
+                archived_left = folders_still_archived.get(batch_id, [])
+                if undone_count == total_files and archived_left:
+                    undo_status = "Folders pending"
+                elif undone_count == total_files and batch_warnings:
+                    undo_status = "Restored with cleanup warning"
+                elif undone_count == total_files:
                     undo_status = "Fully undone"
                 elif undone_count:
                     undo_status = f"Partially undone ({undone_count}/{total_files})"
@@ -2186,7 +2249,8 @@ class HistoryRefreshWorker(QThread):
                     batch_records,
                     undone_count,
                     recorded_problems,
-                    folders_still_archived.get(batch_id, []),
+                    archived_left,
+                    batch_warnings,
                 )
 
                 sessions.append({
@@ -6124,7 +6188,7 @@ def make_pill_label(text: str, color: str) -> QLabel:
 def undo_status_color(status: str) -> str:
     if status.startswith("Fully"):
         return Theme.SUCCESS
-    if status.startswith("Partially"):
+    if status.startswith(("Partially", "Restored with", "Folders pending")):
         return Theme.WARNING
     return Theme.MUTED
 
@@ -6347,6 +6411,8 @@ def problem_headline(problems: dict) -> str:
     """'Why 33 files were not restored', with folders when there are any."""
     files = len(problems["files"])
     folders = len(problems["folders"])
+    if any(item.get("cleanup") for item in problems["folders"]):
+        return "Undo results and Archives cleanup need attention"
 
     parts = []
     if files:
@@ -6407,7 +6473,7 @@ class ProblemPanel(QFrame):
 
         for code, count in sorted(problems["counts"].items(), key=lambda pair: -pair[1]):
             title, explanation, fix = problem_text(code)
-            noun = "folder" if code.startswith("folder_") else "file"
+            noun = "folder" if code.startswith(("folder_", "archive_")) else "file"
 
             row = QVBoxLayout()
             row.setSpacing(2)
@@ -6557,12 +6623,17 @@ class ProblemsDialog(RoundedDialog):
                     "is_folder": True,
                     "name": item["name"],
                     "code": item["code"],
-                    "detail": "",
-                    "first_label": "In Archives",
+                    "detail": item.get("detail", ""),
+                    "first_label": "Archives path" if item.get("cleanup") else "In Archives",
                     "first": item["archived"],
-                    "second_label": "Original spot",
+                    "second_label": "Folder root" if item.get("cleanup") else "Original spot",
                     "second": item["original"],
-                    "tooltip": f"{problem_text(item['code'])[1]}\n\nIn Archives: {item['archived']}\nOriginal spot: {item['original']}",
+                    "tooltip": (
+                        f"{problem_text(item['code'])[1]}\n\n"
+                        + (f"Archives path: {item['archived']}\nFolder root: {item['original']}"
+                           if item.get("cleanup") else
+                           f"In Archives: {item['archived']}\nOriginal spot: {item['original']}")
+                    ),
                 })
 
         view, model = make_card_list(ProblemListDelegate)
@@ -6603,8 +6674,10 @@ class ProblemsDialog(RoundedDialog):
         for item in problems["folders"]:
             title, _, fix = problem_text(item["code"])
             lines.append(f"[{ARCHIVE_FOLDER_NAME}] {item['name']}: {title}")
-            lines.append(f"    In Archives:   {item['archived']}")
-            lines.append(f"    Original spot: {item['original']}")
+            lines.append(f"    {'Archives path' if item.get('cleanup') else 'In Archives'}: {item['archived']}")
+            lines.append(f"    {'Folder root' if item.get('cleanup') else 'Original spot'}: {item['original']}")
+            if item.get("detail"):
+                lines.append(f"    Error:         {item['detail']}")
             lines.append(f"    What to do:    {fix}")
         return "\n".join(lines)
 
@@ -6774,8 +6847,12 @@ class SessionCard(QFrame):
 
         self.undo_button: Optional[QPushButton] = None
         if mode == "undo" and session_can_undo(session):
-            self.undo_button = make_button("Undo", "AccentSmall", "undo", Theme.ACCENT_SOFT)
-            self.undo_button.setToolTip("Put this session's files back where they came from")
+            cleanup_only = session["undo_status"].startswith("Restored with")
+            self.undo_button = make_button(
+                "Retry cleanup" if cleanup_only else "Undo", "AccentSmall", "undo", Theme.ACCENT_SOFT)
+            self.undo_button.setToolTip(
+                "Retry removing an empty app-owned Archives folder" if cleanup_only
+                else "Put this session's files back where they came from")
             self.undo_button.clicked.connect(lambda: self.undo_clicked.emit(self.batch_id))
             self.undo_button.setEnabled(undo_allowed)
             row.addWidget(self.undo_button)
@@ -8989,8 +9066,12 @@ class SortingMachine(QMainWindow):
 
         moves = self.database.fetch_batch_moves(batch_id)
         archived_folders = self.database.fetch_batch_archived_folders(batch_id)
+        session = next((item for item in self.sessions if item["batch_id"] == batch_id), None)
+        cleanup_retry = bool(session and session.get("problems") and any(
+            item.get("cleanup") for item in session["problems"]["folders"]
+        ))
 
-        if not moves and not archived_folders:
+        if not moves and not archived_folders and not cleanup_retry:
             NoticeDialog.inform(
                 self, "info", "Nothing left to undo",
                 "Every file from this session has already been put back.",
@@ -8998,15 +9079,18 @@ class SortingMachine(QMainWindow):
             self.refresh_history()
             return
 
-        session = next((item for item in self.sessions if item["batch_id"] == batch_id), None)
         folder_name = session["selected_folder"] if session else "the original folders"
         title = (
             f"Undo session {session['number']} \u00b7 {folder_name}?"
             if session else "Undo this session?"
         )
+        cleanup_only = cleanup_retry and not moves and not archived_folders
+        if cleanup_only:
+            title = "Retry Archives cleanup?"
 
         lines = [
-            f"{plural(len(moves), 'file')} will go back to their original locations.",
+            "Only empty app-owned Archives folders will be removed. Files stay in place."
+            if cleanup_only else f"{plural(len(moves), 'file')} will go back to their original locations.",
             "",
         ]
         if archived_folders:
@@ -9031,7 +9115,8 @@ class SortingMachine(QMainWindow):
             "•  Only empty folders that Sorting Machine created are removed.",
         ]
 
-        if not NoticeDialog.ask(self, title, "\n".join(lines), "Undo Session"):
+        if not NoticeDialog.ask(self, title, "\n".join(lines),
+                                "Retry Cleanup" if cleanup_only else "Undo Session"):
             return
 
         worker = ReverseSortWorker(DATABASE_PATH, moves, archived_folders, batch_id)
@@ -9041,9 +9126,9 @@ class SortingMachine(QMainWindow):
 
         dialog = OperationDialog(
             self,
-            header="Undoing sorting",
+            header="Cleaning Archives" if cleanup_only else "Undoing sorting",
             paused_header="Undo paused",
-            subtitle_html=(
+            subtitle_html=(f"Checking app-owned Archives in {accent_html(folder_name)}" if cleanup_only else
                 f"Restoring {len(moves):,} items to their original folders in "
                 f"{accent_html(folder_name)}"
             ),
@@ -9121,7 +9206,7 @@ class SortingMachine(QMainWindow):
 
         if cancelled:
             state, header = "warning", "Undo cancelled"
-        elif failed:
+        elif failed or self._undo_problem_counts:
             state, header = "warning", "Undo finished with problems"
         else:
             state, header = "done", "Undo complete"
@@ -9130,7 +9215,8 @@ class SortingMachine(QMainWindow):
             self.op_dialog.finish(state, header, html)
 
         if self._undo_batch_id is not None and self._undo_batch_id == self.analysis_batch_id:
-            self._analysis_call("mark_undone", complete=restored > 0 and not failed and not cancelled)
+            self._analysis_call("mark_undone", complete=restored > 0 and not failed and not cancelled
+                                and not self._undo_problem_counts)
 
         self.refresh_history()
 

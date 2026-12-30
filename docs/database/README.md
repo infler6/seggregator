@@ -18,6 +18,7 @@ There is no server database, account ownership, synchronization or seed-data ser
 erDiagram
     sorting_history ||..o| undo_problems : "logical record_id reference"
     sorting_history }o..o{ archived_folders : "logical batch_id grouping"
+    sorting_history }o..o{ archive_cleanup_problems : "logical batch_id grouping"
     sorting_history {
         INTEGER id PK
         TEXT batch_id
@@ -41,9 +42,16 @@ erDiagram
         TEXT device
         TEXT inode
     }
+    archive_cleanup_problems {
+        TEXT batch_id PK
+        TEXT archive_path PK
+        TEXT code
+        TEXT detail
+        TEXT timestamp
+    }
 ```
 
-Relationships are application conventions, not SQL foreign keys. A batch has no dedicated parent table. owned_archives is matched by a derived directory path and filesystem identity; it has no SQL relationship to an individual batch. Internal sqlite_sequence is SQLite bookkeeping, not a fifth application entity.
+Relationships are application conventions, not SQL foreign keys. A batch has no dedicated parent table. owned_archives is matched by a derived directory path and filesystem identity; it has no SQL relationship to an individual batch. P07 adds archive_cleanup_problems keyed by batch and archive path. Internal sqlite_sequence is SQLite bookkeeping.
 
 ## Column definitions
 
@@ -117,6 +125,20 @@ Existing lifecycle: lazily create table; insert/replace only after creating a di
 
 Cleanup compares recorded device/inode, rejects redirected paths and calls rmdir. No recursive deletion is used. Legacy directories without records remain preserved. Proposed: test identity reuse, path normalization/case and stale-row handling before changing this behavior.
 
+### archive_cleanup_problems
+
+Purpose: retain unresolved app-owned Archives cleanup warnings for session history. Source: DatabaseManager schema creation, ReverseSortWorker cleanup and HistoryRefreshWorker refresh.
+
+| Column | Type | Nullability / key | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| batch_id | TEXT | NOT NULL; composite PRIMARY KEY | — | Sort session |
+| archive_path | TEXT | NOT NULL; composite PRIMARY KEY | — | App-owned Archives directory |
+| code | TEXT | NOT NULL | — | archive_cleanup or archive_nonempty |
+| detail | TEXT | NOT NULL | Empty string | Last observed error |
+| timestamp | TEXT | NOT NULL | — | Last failed attempt |
+
+The composite key keeps one current warning per session and path. A successful removal or confirmed missing folder clears rows for that path across sessions. There is no foreign key, automatic expiry or separate index. Diagnostic write failure cannot make the filesystem operation transactional; CI and installed-GUI behavior remain unverified.
+
 ## Transactions and consistency
 
 DatabaseManager owns the GUI connection. Workers create their own connections with a 30-second timeout. The manager and its create_worker_connection helper enable foreign_keys, but workers also open direct connections and no schema foreign keys exist. WAL, custom journal/synchronous settings, user_version and a migration ledger are not configured in the inspected source.
@@ -154,7 +176,9 @@ This procedure has not been exercised end to end against an installed app. A fil
 
 ## D02 persistence and recovery policy
 
-Retain the existing executable-adjacent database and settings paths for now. History and backup files have no automatic expiration; user-initiated removal must explain the effect on undo and recovery. Future schema changes must stop if a distinct backup cannot be created and validated with `PRAGMA integrity_check`. P04 now gates the currently supported additive upgrade; Windows CI and broader failure injection remain pending. Persistent cleanup warnings are accepted as a future behavior under P07; their table/columns and retry lifecycle must be designed and tested before implementation. Downgrade of a newer database is unsupported; preserve both old and new copies and use a verified pre-upgrade backup with the matching app version in isolation. See [decision 002](../architecture/decisions/002-storage-and-recovery.md).
+Retain the existing executable-adjacent database and settings paths for now. History and backup files have no automatic expiration; user-initiated removal must explain the effect on undo and recovery. Future schema changes must stop if a distinct backup cannot be created and validated with `PRAGMA integrity_check`. P04 now gates the currently supported additive upgrade; Windows CI and broader failure injection remain pending. P07 implements persistent cleanup warnings provisionally, with GUI and CI verification still pending. Downgrade of a newer database is unsupported; preserve both old and new copies and use a verified pre-upgrade backup with the matching app version in isolation. See [decision 002](../architecture/decisions/002-storage-and-recovery.md).
+
+P07 now adds `archive_cleanup_problems(batch_id TEXT NOT NULL, archive_path TEXT NOT NULL, code TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', timestamp TEXT NOT NULL, PRIMARY KEY(batch_id, archive_path))`. No foreign key is declared. A failed cleanup upserts the warning; a successful removal or a later confirmed missing folder deletes warnings for that path across sessions. Other warnings remain until a later retry. The table is created by the guarded additive schema upgrade, so existing databases receive a verified pre-upgrade backup. GUI and CI verification are pending.
 
 ## Development data, synchronization and retention
 

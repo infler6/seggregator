@@ -43,7 +43,8 @@ class DatabaseMigrationTests(unittest.TestCase):
             self.assertEqual(manager.connection.execute("PRAGMA integrity_check").fetchone(), ("ok",))
             tables = {row[0] for row in manager.connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertTrue({"sorting_history", "archived_folders", "undo_problems"}.issubset(tables))
+            self.assertTrue({"sorting_history", "archived_folders", "undo_problems",
+                             "archive_cleanup_problems"}.issubset(tables))
         finally:
             manager.connection.close()
         self.assertEqual(list(self.database.parent.glob("sorting_history.before-upgrade.*.db")), [])
