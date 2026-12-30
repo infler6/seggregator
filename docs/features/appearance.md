@@ -1,7 +1,7 @@
 # Feature: Themes, settings and motion
 
 ## Status
-Existing with accessibility gaps. All implementation steps below are Proposed later work. Existing status refers to observed baseline behavior, not completion of the proposed steps. No application code changed in Stage 6.
+Existing with accessibility gaps. D03 accepts the window/DPI, focus, contrast and reduced-motion requirements in the [design guide](../design/README.md); implementation remains pending. Existing status refers to observed baseline behavior, not completion of those requirements.
 
 ## User outcome
 Choose device or one of six themes and select slide/fade speed.
@@ -29,14 +29,15 @@ Desktop operations run under the current OS user's permissions. Filesystem-chang
 ## Implementation steps
 1. Add persistence/restart and malformed-JSON tests.
 2. Verify save-failure feedback instead of silently promising persistence.
-3. Plan true reduced-motion suppression if approved; existing Windows preference only defaults to fade.
-4. Review focus and text contrast across all palettes.
+3. Implement the D03 `system`/`reduced` preference and make Windows reduced-animation setting take precedence; existing Windows preference only defaults to fade.
+4. Implement visible focus and accessible equivalents for custom controls; verify text and focus contrast across all palettes at 100–200% scaling.
 
 ## Acceptance criteria
 - Saved choices survive restart.
 - Unknown values use defaults.
 - Selected controls and focus remain visible.
-- Reduced-motion limitations are stated accurately.
+- Windows reduced-animation setting and the saved reduced preference suppress the specified decorative motion without delaying progress updates.
+- The 1100 × 720 minimum and 100–200% scaling matrix keep primary controls and dialog actions reachable.
 
 ## Verification
 No full settings/GUI suite exists. Proposed checks cover every theme, save denial, DPI scaling and Windows animation preference.

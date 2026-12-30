@@ -1,7 +1,7 @@
 # Feature: Website tour and installer downloads
 
 ## Status
-Existing; source workflow incomplete. All implementation steps below are Proposed later work. Existing status refers to observed baseline behavior, not completion of the proposed steps. No application code changed in Stage 6.
+Existing; source workflow incomplete. D04 selects `index.html` as canonical and retains `indexupdatedsrmachine3.html` as a compatibility URL. The build process and browser verification remain Proposed.
 
 ## User outcome
 Visitors scroll the eleven-section tour and download the Windows installer from either button.
@@ -27,8 +27,8 @@ Existing extension points: index.html, indexupdatedsrmachine3.html. Desktop symb
 Desktop operations run under the current OS user's permissions. Filesystem-changing actions require confirmation and worker-side validation. Website visitors receive public content only. Release publication requires maintainer/workflow authorization. Apply the operation-specific [access matrix](../auth-and-security/README.md#access-matrix-and-enforcement).
 
 ## Implementation steps
-1. Select canonical editable source and reproducible bundling process before redesign.
-2. Check both HTML copies and both installer targets after updates.
+1. Extract an editable source for canonical `index.html` and add a reproducible command that generates it and the compatibility copy.
+2. Check both HTML URLs and both installer buttons after updates; keep their versioned release target identical.
 3. Test keyboard navigation, reduced motion and loading on desktop/mobile.
 4. Verify actual refresh-rate behavior without promising 120 FPS on every device.
 

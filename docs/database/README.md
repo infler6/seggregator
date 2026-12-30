@@ -2,7 +2,7 @@
 
 Stage 4 documents the existing 3.19 implementation at commit f86bf1332d08228214d67c92a3c668b84a821f61. Branch design- is retained from Stage 3. No application schema, migration or production database was modified.
 
-Existing denotes verified implementation; Proposed denotes future recommendations; Unknown denotes unresolved policy. No new schema change is Decided. See [architecture](../architecture/README.md), [storage decision](../architecture/decisions/002-storage-and-recovery.md) and [active source](../../src/sorting_machine.py).
+Existing denotes verified implementation; Proposed denotes future recommendations; Decided denotes accepted policy still requiring implementation. D02 accepts persistent unresolved cleanup diagnostics, but has not selected a schema. See [architecture](../architecture/README.md), [storage decision](../architecture/decisions/002-storage-and-recovery.md) and [active source](../../src/sorting_machine.py).
 
 ## Purpose and locations
 
@@ -129,9 +129,9 @@ Proposed invariants for later implementation are preserving user content on coll
 
 ## Initialization and migrations
 
-Existing startup creates sorting_history if missing, inspects PRAGMA table_info, and adds created_folder and undone when absent, both NOT NULL DEFAULT 0. It then creates archive history and indexes and commits.
+Current startup creates sorting_history if missing, inspects PRAGMA table_info, and adds created_folder and undone when absent, both NOT NULL DEFAULT 0. It then creates archive history, diagnostics and indexes in one transaction.
 
-add_undo_problems_table checks sqlite_master. If the table is absent and history exists, it attempts backup with label before-3.11, then creates the diagnostics table/index. The backup return value is not enforced as a migration gate. Earlier schema additions have already committed before this backup occurs.
+P04 detects an existing database needing additive upgrade before changing schema, creates a `before-upgrade` backup, checks its integrity, and stops if either step fails. Schema operations commit together. `add_undo_problems_table` no longer creates a backup after earlier columns have committed. This does not repair an already incompatible or corrupt database.
 
 owned_archives is created lazily during archive operations or undo cleanup. It does not backfill ownership from old archive records. CREATE TABLE IF NOT EXISTS does not validate an existing table's full shape.
 
@@ -139,7 +139,7 @@ Existing migration scope is additive compatibility for expected legacy tables, n
 
 ## Backup, restore and recovery
 
-Existing DatabaseManager.backup(label) uses SQLite's online backup API to create a sibling file named sorting_history.LABEL.YYYYMMDD-HHMMSS.db. It refuses to overwrite an existing target and returns None on SQLite error. Backup files have no implemented expiry. This snapshots database state only, not the selected filesystem or settings.
+DatabaseManager.backup(label) uses SQLite's online backup API to create a sibling file named sorting_history.LABEL.YYYYMMDD-HHMMSS-microseconds.db. It refuses to overwrite an existing target and returns None on SQLite error. Backup files have no implemented expiry. This snapshots database state only, not the selected filesystem or settings.
 
 Proposed recovery procedure, not an implemented app feature:
 
@@ -152,9 +152,13 @@ Proposed recovery procedure, not an implemented app feature:
 
 This procedure has not been exercised end to end against an installed app. A filesystem/database mismatch requires case-specific review; do not blindly replace a database and retry all moves.
 
+## D02 persistence and recovery policy
+
+Retain the existing executable-adjacent database and settings paths for now. History and backup files have no automatic expiration; user-initiated removal must explain the effect on undo and recovery. Future schema changes must stop if a distinct backup cannot be created and validated with `PRAGMA integrity_check`. P04 now gates the currently supported additive upgrade; Windows CI and broader failure injection remain pending. Persistent cleanup warnings are accepted as a future behavior under P07; their table/columns and retry lifecycle must be designed and tested before implementation. Downgrade of a newer database is unsupported; preserve both old and new copies and use a verified pre-upgrade backup with the matching app version in isolation. See [decision 002](../architecture/decisions/002-storage-and-recovery.md).
+
 ## Development data, synchronization and retention
 
-No production seed script exists. Use disposable fixtures from [tests/test_archive_cleanup.py](../../tests/test_archive_cleanup.py); never seed a user's history. Existing fixtures simplify schema and stub Qt, so they are not comprehensive migration tests.
+No production seed script exists. Use disposable fixtures from [tests/test_archive_cleanup.py](../../tests/test_archive_cleanup.py) and [tests/test_database_migration.py](../../tests/test_database_migration.py); never seed a user's history. The migration tests extract the production DatabaseManager while the archive tests simplify schema and stub Qt.
 
 Synchronization and cloud conflict handling are not applicable to the current offline implementation. Local conflicts are handled through destination checks and partial-result reporting. Concurrent app instances remain an unresolved policy.
 

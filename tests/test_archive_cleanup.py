@@ -18,7 +18,8 @@ class Signal:
     def emit(self, *args): self.events.append(args)
 class QThread: pass
 namespace = dict(globals(), ARCHIVE_FOLDER_NAME="Archives",
-                 is_path_redirect=lambda p: p.is_symlink() or p.is_junction())
+                 is_path_redirect=lambda p: p.is_symlink() or p.is_junction(),
+                 validate_undo_paths=lambda root, source, target: None)
 exec(compile(ast.Module(body=[n for n in tree.body if getattr(n, "name", "") in names],
                         type_ignores=[]), str(source), "exec"), namespace)
 Worker = namespace["ReverseSortWorker"]
@@ -115,6 +116,49 @@ class ArchiveCleanupTests(unittest.TestCase):
         self.assertEqual((self.root / "a.txt").read_text(), "original")
         self.assertFalse(self.archive.exists())
         self.assertEqual(self.connection.execute("SELECT undone FROM sorting_history").fetchone()[0], 1)
+
+    def test_unsafe_undo_path_preserves_file_and_history(self):
+        from unittest.mock import patch
+        (self.root / "TXT").mkdir()
+        destination = self.root / "TXT" / "a.txt"
+        destination.write_text("keep")
+        self.worker.moves = [(1, str(self.root / "a.txt"), str(destination), True)]
+        with patch.dict(namespace, {"validate_undo_paths": lambda *args: (_ for _ in ()).throw(
+                ValueError("redirected"))}):
+            self.worker.run()
+        self.assertEqual(destination.read_text(), "keep")
+        self.assertEqual(self.connection.execute("SELECT undone FROM sorting_history").fetchone()[0], 0)
+        self.assertEqual(self.worker.problem_counts.get("unsafe_path"), 1)
+
+    def test_unexpected_cleanup_exception_reports_completion(self):
+        from unittest.mock import patch
+        self.own()
+        with patch.object(Worker, "cleanup_archives", side_effect=RuntimeError("unexpected")):
+            self.worker.run()
+        self.assertEqual(self.worker.problem_counts.get("archive_cleanup"), 1)
+        self.assertTrue(self.worker.completed.events)
+        self.assertTrue(self.archive.exists())
+
+    def test_cancel_after_first_restore_preserves_remaining_file(self):
+        from unittest.mock import patch
+        destination_dir = self.root / "TXT"
+        destination_dir.mkdir()
+        first = destination_dir / "a.txt"
+        second = destination_dir / "b.txt"
+        first.write_text("first")
+        second.write_text("second")
+        self.connection.execute("INSERT INTO sorting_history VALUES (2, 'current', ?, ?, 0)",
+                                (str(self.root / "b.txt"), str(second)))
+        self.connection.commit()
+        self.worker.moves = [(1, str(self.root / "a.txt"), str(first), False),
+                             (2, str(self.root / "b.txt"), str(second), False)]
+        with patch.object(self.worker.progress, "emit", side_effect=lambda *args: self.worker.request_cancel()):
+            self.worker.run()
+        self.assertEqual((self.root / "a.txt").read_text(), "first")
+        self.assertEqual(second.read_text(), "second")
+        self.assertEqual(self.connection.execute(
+            "SELECT id, undone FROM sorting_history ORDER BY id").fetchall(), [(1, 1), (2, 0)])
+        self.assertTrue(self.worker.completed.events[-1][-1])
 
 if __name__ == "__main__":
     unittest.main()

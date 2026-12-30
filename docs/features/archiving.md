@@ -39,7 +39,7 @@ Desktop operations run under the current OS user's permissions. Filesystem-chang
 - Cleanup failure does not erase successful undo results.
 
 ## Verification
-Existing eight-test suite covers repeated cleanup, missing archive records, non-empty content, ownership mismatch, cancellation, collision and cleanup failure. Actual archiving needs additional integration coverage.
+The expanded local suite covers repeated cleanup, missing archive records, non-empty content, ownership mismatch, cancellation after one restoration, collision and expected/unexpected cleanup failure. Actual sort-time archiving and broader failure injection need additional integration coverage.
 
 The existing filesystem suite runs from repository root with `python -m unittest discover -s tests -v`. It covers only the cases described in [the test source](../../tests/test_archive_cleanup.py). A pass is not evidence that all acceptance criteria in this guide are satisfied. GUI checks require a configured desktop development environment.
 

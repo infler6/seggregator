@@ -787,11 +787,50 @@ class DatabaseManager:
     def __init__(self, database_path: Path = DATABASE_PATH):
         self.database_path = Path(database_path)
         self.connection = sqlite3.connect(self.database_path)
-        self.connection.execute("PRAGMA foreign_keys = ON")
-        self.create_or_upgrade_schema()
+        try:
+            self.connection.execute("PRAGMA foreign_keys = ON")
+            self.create_or_upgrade_schema()
+        except Exception:
+            self.connection.close()
+            raise
 
     def create_or_upgrade_schema(self) -> None:
         """Create the history table and safely add missing columns."""
+        tables = {row[0] for row in self.connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )}
+        if "sorting_history" in tables:
+            existing_columns = {row[1] for row in self.connection.execute(
+                "PRAGMA table_info(sorting_history)"
+            )}
+            needs_upgrade = (
+                not {"undone", "created_folder"}.issubset(existing_columns)
+                or not {"archived_folders", "undo_problems"}.issubset(tables)
+            )
+            if needs_upgrade:
+                backup_path = self.backup("before-upgrade")
+                if backup_path is None:
+                    raise RuntimeError("Database upgrade stopped: a backup could not be created.")
+                try:
+                    backup_connection = sqlite3.connect(backup_path)
+                    try:
+                        valid = backup_connection.execute("PRAGMA integrity_check").fetchone()
+                    finally:
+                        backup_connection.close()
+                    if valid != ("ok",):
+                        raise RuntimeError("Database upgrade stopped: backup integrity check failed.")
+                except sqlite3.Error as error:
+                    raise RuntimeError("Database upgrade stopped: backup validation failed.") from error
+        self.connection.execute("BEGIN")
+        try:
+            self._apply_schema_changes()
+            self.connection.commit()
+        except Exception:
+            self.connection.rollback()
+            raise
+
+    def _apply_schema_changes(self) -> None:
+        """Apply one additive schema upgrade in a single transaction."""
         self.connection.execute(
             """
             CREATE TABLE IF NOT EXISTS sorting_history (
@@ -860,8 +899,6 @@ class DatabaseManager:
             """
         )
 
-        self.connection.commit()
-
         self.add_undo_problems_table()
 
     def add_undo_problems_table(self) -> None:
@@ -871,7 +908,8 @@ class DatabaseManager:
         This is a new, separate table. The sorting_history table and every
         existing record stay exactly as they are. A one-time backup copy of
         the database is made first, the first time this table is added.
-        A file that is restored later has its problem row removed.
+        A file that is restored later has its problem row removed. The
+        caller validates the pre-upgrade backup before this method runs.
         """
         exists = self.connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undo_problems'"
@@ -879,13 +917,6 @@ class DatabaseManager:
 
         if exists:
             return
-
-        has_history = self.connection.execute(
-            "SELECT 1 FROM sorting_history LIMIT 1"
-        ).fetchone()
-
-        if has_history:
-            self.backup("before-3.11")
 
         self.connection.execute(
             """
@@ -904,7 +935,6 @@ class DatabaseManager:
             ON undo_problems(batch_id)
             """
         )
-        self.connection.commit()
 
     def backup(self, label: str) -> Optional[Path]:
         """
@@ -912,7 +942,7 @@ class DatabaseManager:
         own backup feature so the copy is consistent. Existing backups are
         never overwritten. Returns the backup path, or None on failure.
         """
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         target = self.database_path.with_name(
             f"{self.database_path.stem}.{label}.{stamp}{self.database_path.suffix}"
         )
@@ -1576,6 +1606,18 @@ def ensure_archive_tracking(connection: sqlite3.Connection) -> None:
     connection.commit()
 
 
+def validate_undo_paths(root: Path, source: Path, target: Path) -> None:
+    """Reject protected roots, redirects and paths outside the recorded root."""
+    root = validate_sort_root(root)
+    for candidate in (source, target):
+        absolute = candidate.absolute()
+        if not absolute.is_relative_to(root):
+            raise ValueError("An undo path is outside its recorded folder.")
+        for component in (absolute, *absolute.parents):
+            if is_path_redirect(component) or is_sort_metadata(component):
+                raise ValueError("An undo path uses a redirected or protected location.")
+
+
 def create_archive_root(connection: sqlite3.Connection, path: Path) -> None:
     ensure_archive_tracking(connection)
     try:
@@ -1715,6 +1757,7 @@ class ReverseSortWorker(QThread):
             archived = Path(archived_text)
 
             try:
+                validate_undo_paths(archived.parent.parent, archived, original)
                 if not archived.is_dir() or archived.is_symlink():
                     continue
 
@@ -1755,6 +1798,9 @@ class ReverseSortWorker(QThread):
 
                 restored_folders += 1
 
+            except ValueError:
+                self.problem_counts["unsafe_path"] = self.problem_counts.get("unsafe_path", 0) + 1
+                continue
             except (OSError, shutil.Error):
                 continue
 
@@ -1778,6 +1824,7 @@ class ReverseSortWorker(QThread):
             if row is None:
                 continue
             try:
+                validate_undo_paths(root, archive, archive)
                 if is_path_redirect(archive):
                     continue
                 identity = archive.stat()
@@ -1835,6 +1882,7 @@ class ReverseSortWorker(QThread):
                 problem: Optional[tuple[str, str]] = None
 
                 try:
+                    validate_undo_paths(destination.parent.parent, destination, original)
                     if not destination.exists():
                         problem = ("missing", "")
                     elif not destination.is_file():
@@ -1887,6 +1935,8 @@ class ReverseSortWorker(QThread):
 
                 except sqlite3.Error as error:
                     problem = ("database", str(error))
+                except ValueError as error:
+                    problem = ("unsafe_path", str(error))
                 except (OSError, shutil.Error) as error:
                     problem = classify_move_error(error)
 
@@ -1920,7 +1970,7 @@ class ReverseSortWorker(QThread):
 
             try:
                 removed_folders += self.cleanup_archives(connection)
-            except (OSError, sqlite3.Error):
+            except Exception:
                 self.problem_counts["archive_cleanup"] = self.problem_counts.get("archive_cleanup", 0) + 1
             for _, original_text, archived_text in self.archived_folders:
                 if Path(archived_text).exists():

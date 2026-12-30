@@ -26,6 +26,12 @@ jobs:
             requirements.txt
             requirements-build.txt
 
+      - name: Run filesystem regression tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Build the installer
         shell: pwsh
         run: ./build.ps1 -InstallInnoSetup
