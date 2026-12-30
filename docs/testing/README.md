@@ -4,11 +4,11 @@ Stage 9 documents testing for baseline f86bf1332d08228214d67c92a3c668b84a821f61 
 
 Read [setup](../setup/README.md), [feature guides](../features/README.md), [implementation plan](../plan/README.md), [database](../database/README.md) and [design rules](../design/README.md).
 
-P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. The expanded P03–P07 suite has 26 tests: 25 passed and one real-symlink case skipped locally under Python 3.12.16 because this account cannot create symlinks. Offscreen smoke checks opened the Sorting Machine 3.19 window with disposable storage and constructed a cleanup-warning ProblemsDialog whose report contained the full Archives path. An installed GUI retry and a run of the changed workflows on GitHub remain required before these tasks are marked Done.
+P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. The expanded P03–P08 suite has 34 tests: 33 passed and one real-symlink case skipped locally under Python 3.12.16 because this account cannot create symlinks. Offscreen checks opened the Sorting Machine 3.19 window with disposable storage, constructed a cleanup-warning ProblemsDialog with the full Archives path, and scanned a disposable folder without changing its file bytes. Installed GUI checks and a run of the changed workflows on GitHub remain required before these tasks are marked Done.
 
 ## Existing tests and limits
 
-[tests/test_archive_cleanup.py](../../tests/test_archive_cleanup.py) has eight unittest cases. They execute selected AST definitions from the active source using real temporary files and SQLite, with QThread/Signal replaced by stubs.
+[tests/test_archive_cleanup.py](../../tests/test_archive_cleanup.py) began with the eight baseline unittest cases listed below and now includes additional P05–P07 cases. They execute selected AST definitions from the active source using real temporary files and SQLite, with QThread/Signal replaced by stubs. New scanner and controller-outcome cases are in [tests/test_scan_worker.py](../../tests/test_scan_worker.py) and [tests/test_scan_outcomes.py](../../tests/test_scan_outcomes.py).
 
 | Existing test | Evidence it provides |
 | --- | --- |
@@ -62,7 +62,7 @@ Permission-denial and low-space tests should use controlled disposable environme
 
 | Feature / critical acceptance | Existing evidence | Proposed tests / plan task |
 | --- | --- | --- |
-| Folder scan is read-only; invalid roots rejected | Source inspection only | Scan inventory unchanged, protected/redirected paths, unreadable children, cancellation; P08 |
+| Folder scan is read-only; invalid roots rejected | P08 scanner/controller fixtures and one production-worker disposable scan | Manual keyboard/drop, real denied-access and long-scan cancellation checks remain; P08 |
 | Preview destinations deterministic and readable | Source inspection only | Mixed-case/extensionless inputs, duplicate destinations, changed preview inputs; P09 |
 | Confirmed sort preserves content on failure | No full sort integration suite | Actual move/history sequence, collision, commit failure and compensation; P10 |
 | Archiving preserves non-empty/untracked content | Targeted cleanup tests | Actual archive creation, nested structure, ignored files and two real sessions; P06/P10 |

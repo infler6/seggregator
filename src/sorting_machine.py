@@ -1137,9 +1137,13 @@ class ScanWorker(QThread):
 
             self.folder = validate_sort_root(self.folder)
 
+            def record_walk_error(error: OSError) -> None:
+                errors.append(f"{getattr(error, 'filename', None) or self.folder}: {error}")
+
             for current_root, directories, filenames in os.walk(
                 self.folder,
                 followlinks=False,
+                onerror=record_walk_error,
             ):
                 if self.cancel_event.is_set():
                     cancelled = True
@@ -1185,12 +1189,12 @@ class ScanWorker(QThread):
 
                         reserved.add(normalized_path(destination))
 
-                        # Size feeds the folder analysis. A file whose size
-                        # cannot be read is still sorted, counted as 0 bytes.
+                        # Do not propose a move for a file we could not read.
                         try:
                             size = source.stat().st_size
-                        except OSError:
-                            size = 0
+                        except OSError as error:
+                            errors.append(f"{source}: {error}")
+                            continue
 
                         files.append(
                             {
@@ -8760,14 +8764,28 @@ class SortingMachine(QMainWindow):
         if self.op_dialog is not None:
             self.op_dialog.close_now()
 
-        self.file_plan = files
+        self.file_plan = [] if cancelled else files
         self.scan_errors = errors
         self.scan_cancelled = cancelled
         folder = self.selected_folder
 
+        if cancelled:
+            self.landing.show_message(
+                f"Scan cancelled after finding {plural(len(files), 'file')}. "
+                "No sorting plan was saved. Choose the folder again to finish the scan.",
+                Theme.WARNING,
+            )
+            self.show_page(self.PAGE_ORGANIZE)
+            if errors:
+                self.show_scan_warnings()
+            return
+
         if not files:
-            if cancelled:
-                text = "The scan was cancelled before any files were found."
+            if errors:
+                text = (
+                    f"No sortable files were found in “{folder_display_name(folder)}”, "
+                    "and some locations could not be read. Review the scan warning and try again."
+                )
             else:
                 text = (
                     f"Nothing to sort in “{folder_display_name(folder)}”. "
@@ -8844,7 +8862,7 @@ class SortingMachine(QMainWindow):
         )
 
     def start_sorting(self) -> None:
-        if not self.file_plan or self.selected_folder is None or self.busy():
+        if self.scan_cancelled or not self.file_plan or self.selected_folder is None or self.busy():
             return
 
         folder = self.check_sort_folder(self.selected_folder)
