@@ -906,10 +906,9 @@ class DatabaseManager:
         Added in version 3.11: why a file could not be put back by undo.
 
         This is a new, separate table. The sorting_history table and every
-        existing record stay exactly as they are. A one-time backup copy of
-        the database is made first, the first time this table is added.
-        A file that is restored later has its problem row removed. The
-        caller validates the pre-upgrade backup before this method runs.
+        existing record stay exactly as they are. A file that is restored
+        later has its problem row removed. The caller validates the
+        pre-upgrade backup before this method runs on an existing database.
         """
         exists = self.connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undo_problems'"

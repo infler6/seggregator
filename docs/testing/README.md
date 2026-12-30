@@ -4,7 +4,7 @@ Stage 9 documents testing for baseline f86bf1332d08228214d67c92a3c668b84a821f61 
 
 Read [setup](../setup/README.md), [feature guides](../features/README.md), [implementation plan](../plan/README.md), [database](../database/README.md) and [design rules](../design/README.md).
 
-P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. The expanded P03–P06 suite has 20 tests: 19 passed and one real-symlink case skipped locally under Python 3.12.16 because this account cannot create symlinks. A run of the changed workflows on GitHub remains required before P02 is marked Done.
+P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. The expanded P03–P06 suite has 21 tests: 20 passed and one real-symlink case skipped locally under Python 3.12.16 because this account cannot create symlinks. A run of the changed workflows on GitHub remains required before P02 is marked Done.
 
 ## Existing tests and limits
 

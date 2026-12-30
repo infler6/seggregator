@@ -37,6 +37,17 @@ class DatabaseMigrationTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_fresh_database_initializes_without_backup(self):
+        manager = DatabaseManager(self.database)
+        try:
+            self.assertEqual(manager.connection.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            tables = {row[0] for row in manager.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertTrue({"sorting_history", "archived_folders", "undo_problems"}.issubset(tables))
+        finally:
+            manager.connection.close()
+        self.assertEqual(list(self.database.parent.glob("sorting_history.before-upgrade.*.db")), [])
+
     def test_legacy_rows_survive_repeated_upgrade(self):
         self.legacy_database()
         for _ in range(2):
