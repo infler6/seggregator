@@ -9,6 +9,7 @@ Stages 1 through 11 are complete for the audited repository snapshot. Stage 12 i
 - [Authentication and security](auth-and-security/README.md)
 - [Feature guides](features/README.md)
 - [Implementation plan](plan/README.md)
+- [Handoff and remaining work](../NEXT-STEPS.md)
 - [Release readiness and dependency review](release-candidate/README.md)
 - [Machine setup](setup/README.md)
 - [Testing strategy](testing/README.md)

@@ -4,7 +4,7 @@ Sorting Machine is a Windows desktop app that organizes files into folders by ty
 
 **[Download the complete ZIP](https://github.com/infler6/sorting-machine/archive/refs/heads/main.zip)** · **[Get the Windows installer (.exe)](https://github.com/infler6/sorting-machine/releases/latest/download/Sorting-Machine-Setup.exe)**
 
-The documentation index is in [`docs/README.md`](docs/README.md). It links to the repository audit, architecture, design, database, security, feature, setup, testing, debugging and implementation-plan guides.
+The documentation index is in [`docs/README.md`](docs/README.md). It links to the repository audit, architecture, design, database, security, feature, setup, testing, debugging and implementation-plan guides. Current unfinished work is listed in [`NEXT-STEPS.md`](NEXT-STEPS.md).
 
 The ZIP includes the Windows installer, current source code, and build files. Choose **Extract All**, open `setup`, and double-click `Sorting-Machine-Setup.exe`.
 
