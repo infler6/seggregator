@@ -16,10 +16,10 @@ The generated page embeds Three.js and the Bodoni Moda and DM Sans fonts. Its `t
 
 The Windows check workflow grants `contents: read` globally. The release workflow grants read access by default and grants `contents: write` only to its publication job. The tracked actions use major-version references (`actions/checkout@v4`, `actions/setup-python@v5`, `actions/upload-artifact@v4`, `actions/download-artifact@v4`) rather than immutable commit hashes. No action pin update was made in this task because the Windows workflows have not yet run with the current changes. Review immutable pinning as a separate, tested workflow change.
 
-The check workflow now installs runtime requirements before the full test suite, then builds and launches the installer. It downloads the existing v3.19 installer for the upgrade test using the job token. The release workflow already runs the regression suite before publication. Neither edited workflow has a successful run for this branch yet.
+The check workflow now installs runtime requirements before the full test suite, then builds and launches the installer. It downloads the existing v3.19 installer for the upgrade test using the job token. [Windows run 52846449325](https://github.com/infler6/sorting-machine/actions/runs/52846449325) passed those steps. The release workflow already runs the regression suite before publication; a future release candidate must run its own gate.
 
 ## Remaining verification
 
-- Run the changed Windows check and release workflows on the review branch or an equivalent disposable runner.
+- Run the release workflow for a future selected candidate; the Windows check workflow already passed on the review branch.
 - Review exact resolved versions in the build log and rerun the advisory scan immediately before a release.
 - Verify the embedded library/font notices remain in the deployed HTML.

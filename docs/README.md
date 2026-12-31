@@ -1,6 +1,6 @@
 # Project documentation
 
-Stages 1 through 11 are complete for the audited repository snapshot. Stage 12 is in progress; P02–P19 and P21 have provisional implementation or review and remain Partial pending the checks recorded in the implementation plan. P20 is Deferred; P22/P23 are blocked by release gates.
+Stages 1 through 11 are complete for the audited repository snapshot. Stage 12 is in progress. P02, P03 and P21 are Done with Windows CI evidence; P04–P19 retain the checks recorded in the implementation plan. P20 is Deferred; P22/P23 are blocked by release gates.
 
 - [Repository audit](audit/README.md)
 - [Architecture and decision records](architecture/README.md)

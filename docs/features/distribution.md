@@ -1,7 +1,7 @@
 # Feature: Windows packaging, installation and updates
 
 ## Status
-Existing v3.19 release; P19 is Partial on the review branch. A disposable Windows upgrade check is added to CI but has not run there yet. P20 signing remains Deferred by D04. P22/P23 are blocked by the open release gates in [release readiness](../release-candidate/README.md).
+Existing v3.19 release; P19 is Partial. The disposable Windows upgrade check passed for v3.19 to the branch build, but a distinct next-version candidate remains untested. P20 signing remains Deferred by D04. P22/P23 are blocked by the open release gates in [release readiness](../release-candidate/README.md).
 
 ## User outcome
 Build a versioned installer, verify installation and launch, publish release artifacts, then users close the app and install the update.
@@ -39,7 +39,7 @@ Desktop operations run under the current OS user's permissions. Filesystem-chang
 - Existing user state survives a tested upgrade.
 
 ## Verification
-Existing commands are `./build.ps1 -InstallInnoSetup` and `./test-windows.ps1` in PowerShell, and `bash verify-release.sh v3.19` in Git Bash, all from repository root. `test-upgrade-windows.ps1` runs only on a disposable GitHub Actions Windows runner, after the prior v3.19 installer and a newly built candidate are available. It installs both into the same path, seeds representative settings and legacy history, launches the upgraded application, and checks retained data and database integrity. It has parsed successfully but has not run on CI.
+Existing commands are `./build.ps1 -InstallInnoSetup` and `./test-windows.ps1` in PowerShell, and `bash verify-release.sh v3.19` in Git Bash, all from repository root. `test-upgrade-windows.ps1` runs only on a disposable GitHub Actions Windows runner, after the prior v3.19 installer and a branch build are available. It installs both into the same path, seeds representative settings and legacy history, launches the upgraded application, and checks retained data and database integrity. [Windows run 52846449325](https://github.com/infler6/sorting-machine/actions/runs/52846449325) passed this check.
 
 The existing repository setup copy and published v3.19 asset both hash to SHA-256 `7a73e5f3520d325a8ed49941953230a0222457523db30aef12ef3059b947a15a` and are 51,433,546 bytes. The setup copy reports ProductVersion 3.19. This verifies the existing release identity only. The full suite runs from repository root with `python -m unittest discover -s tests -v`; its success cannot substitute for the installer upgrade and GUI checks.
 
