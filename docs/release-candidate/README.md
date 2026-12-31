@@ -10,7 +10,7 @@ Status: **blocked**. The `design-` review branch contains provisional implementa
 - The v3.19 installer asset downloads successfully; its 51,433,546 bytes have SHA-256 `7a73e5f3520d325a8ed49941953230a0222457523db30aef12ef3059b947a15a`. The repository setup copy has the same hash and ProductVersion 3.19.
 - The Python 3.12 dependency advisory scan reported zero known vulnerabilities on 2026-12-30 UTC.
 - [Windows CI run 52846449325](https://github.com/infler6/sorting-machine/actions/runs/52846449325) passed all 61 tests (one symlink-privilege skip), built and launched the installer, and installed the branch build over published v3.19 while retaining seeded settings and history.
-- A new local Windows test rejects a real junction in either undo path using the production redirect helper. It has not yet run in CI.
+- A real Windows junction in either undo path is rejected by the production redirect helper locally and in [Windows run 52932299115](https://github.com/infler6/seggregator/actions/runs/52932299115). That run passed 62 tests (one symlink-privilege skip), installer build, install/launch and the upgrade check.
 
 ## Open gates
 
@@ -28,4 +28,4 @@ Status: **blocked**. The `design-` review branch contains provisional implementa
 
 Keep the v3.19 release assets and website source available. If a new website deployment fails, restore the previous HTML deployment and keep its download link pointed at the still-published v3.19 asset. If a desktop candidate fails, stop distribution and retain the previous installer. Do not assume installing an older executable reverses filesystem moves or database schema changes; use tested backups and inspect state before any downgrade.
 
-The next action is to run the new junction test in Windows CI and collect the remaining GUI/browser and fault checks. Publication stays blocked until the gate evidence is recorded.
+The next action is to collect the remaining GUI/browser and fault checks. Publication stays blocked until the gate evidence is recorded.
