@@ -10,12 +10,13 @@ Status: **blocked**. The `design-` review branch contains provisional implementa
 - The v3.19 installer asset downloads successfully; its 51,433,546 bytes have SHA-256 `7a73e5f3520d325a8ed49941953230a0222457523db30aef12ef3059b947a15a`. The repository setup copy has the same hash and ProductVersion 3.19.
 - The Python 3.12 dependency advisory scan reported zero known vulnerabilities on 2026-12-30 UTC.
 - [Windows CI run 52846449325](https://github.com/infler6/sorting-machine/actions/runs/52846449325) passed all 61 tests (one symlink-privilege skip), built and launched the installer, and installed the branch build over published v3.19 while retaining seeded settings and history.
+- A new local Windows test rejects a real junction in either undo path using the production redirect helper. It has not yet run in CI.
 
 ## Open gates
 
 | Gate | Required evidence |
 | --- | --- |
-| P04–P16 GUI/failure checks | The task-specific manual and fault checks listed in the [plan](../plan/README.md). The general Windows CI run passed, but one symlink privilege skip leaves a real reparse-point check open. |
+| P04–P16 GUI/failure checks | The task-specific manual and fault checks listed in the [plan](../plan/README.md). A real junction check passes locally; the symlink privilege skip, denied-access and installed GUI checks remain open. |
 | P17–P18 deployed website | Verify both public URLs, visible keyboard/mobile behavior, reduced motion and released download bytes after deployment. |
 | P19 upgrade | The disposable runner passed a v3.19-to-branch-build install with retained settings/history and startup. Repeat for a distinct next-version candidate before publication. |
 | P20 signing | Explicitly deferred by D04 until a publisher, provider and custodian are selected. A future unsigned release must say so accurately. |
@@ -27,4 +28,4 @@ Status: **blocked**. The `design-` review branch contains provisional implementa
 
 Keep the v3.19 release assets and website source available. If a new website deployment fails, restore the previous HTML deployment and keep its download link pointed at the still-published v3.19 asset. If a desktop candidate fails, stop distribution and retain the previous installer. Do not assume installing an older executable reverses filesystem moves or database schema changes; use tested backups and inspect state before any downgrade.
 
-The next action is to collect the remaining GUI/browser and fault checks, including a real Windows junction-path test. Publication stays blocked until the gate evidence is recorded.
+The next action is to run the new junction test in Windows CI and collect the remaining GUI/browser and fault checks. Publication stays blocked until the gate evidence is recorded.

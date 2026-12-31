@@ -39,7 +39,7 @@ Desktop operations run under the current OS user's permissions. Filesystem-chang
 - Unresolved items retain recoverable locations.
 
 ## Verification
-The P05/P06 local suite now tests unsafe-path rejection without moving a file and cancellation after one restoration while the next remains outstanding. A simulated redirected ancestor passes; a real Windows symlink case skipped because this account lacks symlink privilege. Denied access, junction changes and overlapping sessions still need checks.
+The P05/P06 local suite tests unsafe-path rejection without moving a file and cancellation after one restoration while the next remains outstanding. The path guard test now executes the production reparse-point helper and rejects a real Windows junction in both source and target ancestors. A real symlink case skips because this account lacks symlink privilege. Denied access, installed-app behavior and overlapping sessions still need checks.
 
 The existing filesystem suite runs from repository root with `python -m unittest discover -s tests -v`. It covers only the cases described in [the test source](../../tests/test_archive_cleanup.py). A pass is not evidence that all acceptance criteria in this guide are satisfied. GUI checks require a configured desktop development environment.
 

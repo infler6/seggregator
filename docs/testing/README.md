@@ -4,7 +4,7 @@ Stage 9 documented the baseline at f86bf1332d08228214d67c92a3c668b84a821f61 on d
 
 Read [setup](../setup/README.md), [feature guides](../features/README.md), [implementation plan](../plan/README.md), [database](../database/README.md) and [design rules](../design/README.md).
 
-P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. P09–P16 add disposable file/SQLite and offscreen Qt checks; P17–P18 add generated-HTML and browser checks. The Windows check workflow now installs test dependencies before the suite and runs a disposable upgrade test after installation. Installed GUI checks and a run of the changed workflows on GitHub remain required before these tasks are marked Done.
+P02 adds `python -m unittest discover -s tests -v` before installer compilation in the Windows check and release workflows. Both PowerShell steps propagate a nonzero exit code, so a failing regression prevents later build/publication steps. P09–P16 add disposable file/SQLite and offscreen Qt checks; P17–P18 add generated-HTML and browser checks. The Windows check workflow now installs test dependencies before the suite and runs a disposable upgrade test after installation. [Windows run 52846449325](https://github.com/infler6/sorting-machine/actions/runs/52846449325) passed the suite, build, install and upgrade steps. Installed GUI and task-specific checks still remain.
 
 ## Existing tests and limits
 
@@ -24,7 +24,7 @@ P02 adds `python -m unittest discover -s tests -v` before installer compilation 
 Important limits found by inspection:
 
 - Tests use simplified table definitions rather than the production DatabaseManager initializer.
-- is_path_redirect is replaced by a lambda using is_symlink/is_junction. This does not exercise the actual reparse-point helper.
+- The archive-cleanup AST harness replaces is_path_redirect with a lambda. The separate undo-path guard suite now executes the production helper and tests a real Windows junction; the archive-cleanup harness itself still does not exercise that helper.
 - Signal instances are class attributes with shared event lists. Assertions that only check a non-empty event list can pass because an earlier test emitted an event. Proposed: clear/isolate signal recordings per test and assert each run's exact emissions.
 - timestamp_now is not included in the extracted namespace. Future tests entering record_problem need the real helper or an explicit deterministic replacement.
 - The other-session test uses a named directory, not an actual second session's history records.

@@ -1,6 +1,9 @@
 """Undo path guard tests using disposable directory trees."""
 import ast
 from pathlib import Path
+import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -9,10 +12,12 @@ SOURCE = Path(__file__).parents[1] / "src" / "sorting_machine.py"
 tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
 guard_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                   and node.name == "validate_undo_paths")
+redirect_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name == "is_path_redirect")
 scope = {"Path": Path, "validate_sort_root": lambda root: root,
-         "is_path_redirect": lambda path: path.is_symlink() or path.is_junction(),
+         "stat": stat,
          "is_sort_metadata": lambda path: False}
-exec(compile(ast.Module(body=[guard_node], type_ignores=[]), str(SOURCE), "exec"), scope)
+exec(compile(ast.Module(body=[redirect_node, guard_node], type_ignores=[]), str(SOURCE), "exec"), scope)
 validate_undo_paths = scope["validate_undo_paths"]
 
 
@@ -59,6 +64,24 @@ class UndoPathValidationTests(unittest.TestCase):
                 validate_undo_paths(self.root, redirected / "a.txt", self.root / "a.txt")
         finally:
             scope["is_path_redirect"] = old
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows junction test")
+    def test_real_junction_ancestor_is_rejected(self):
+        actual = self.root / "actual"
+        actual.mkdir()
+        redirect = self.root / "junction"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(redirect), str(actual)],
+                       check=True, capture_output=True, text=True)
+        try:
+            self.assertTrue(redirect.is_junction())
+            self.assertTrue(scope["is_path_redirect"](redirect))
+            for source, target in ((redirect / "a.txt", self.root / "a.txt"),
+                                   (self.root / "a.txt", redirect / "a.txt")):
+                with self.subTest(source=source, target=target):
+                    with self.assertRaisesRegex(ValueError, "redirected"):
+                        validate_undo_paths(self.root, source, target)
+        finally:
+            redirect.rmdir()
 
 
 if __name__ == "__main__":
