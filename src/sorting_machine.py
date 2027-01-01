@@ -1972,19 +1972,26 @@ class ReverseSortWorker(QThread):
                             )
                             connection.commit()
 
-                        except sqlite3.Error:
+                        except sqlite3.Error as history_error:
                             connection.rollback()
 
                             # Best-effort rollback if history update fails.
                             if original.exists() and not destination.exists():
-                                destination.parent.mkdir(
-                                    parents=True,
-                                    exist_ok=True,
-                                )
-                                shutil.move(
-                                    str(original),
-                                    str(destination),
-                                )
+                                try:
+                                    destination.parent.mkdir(
+                                        parents=True,
+                                        exist_ok=True,
+                                    )
+                                    shutil.move(
+                                        str(original),
+                                        str(destination),
+                                    )
+                                except (OSError, shutil.Error) as restore_error:
+                                    raise sqlite3.Error(
+                                        "History update failed and the file could not be moved back. "
+                                        f"It remains at {original}; expected sorted path: {destination}. "
+                                        f"Restore error: {restore_error}"
+                                    ) from history_error
                             raise
 
                         restored += 1

@@ -49,6 +49,9 @@ class ArchiveCleanupTests(unittest.TestCase):
         self.connection.commit()
         self.archive = self.root / "Archives"
         self.worker = Worker(self.db, [], batch_id="current")
+        for signal in (self.worker.progress, self.worker.problems,
+                       self.worker.completed, self.worker.failed):
+            signal.events.clear()
 
     def own(self):
         namespace["create_archive_root"](self.connection, self.archive)
@@ -120,6 +123,78 @@ class ArchiveCleanupTests(unittest.TestCase):
         self.assertEqual((self.root / "a.txt").read_text(), "original")
         self.assertFalse(self.archive.exists())
         self.assertEqual(self.connection.execute("SELECT undone FROM sorting_history").fetchone()[0], 1)
+
+    def test_denied_file_restore_keeps_sorted_file_and_history(self):
+        from unittest.mock import patch
+        sorted_dir = self.root / "TXT"
+        sorted_dir.mkdir()
+        destination = sorted_dir / "a.txt"
+        destination.write_bytes(b"keep exact bytes")
+        original = self.root / "a.txt"
+        self.worker.moves = [(1, str(original), str(destination), False)]
+        with patch.object(shutil, "move", side_effect=PermissionError("denied")):
+            self.worker.run()
+        self.assertEqual(destination.read_bytes(), b"keep exact bytes")
+        self.assertFalse(original.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT undone FROM sorting_history WHERE id=1").fetchone(), (0,))
+        self.assertEqual(self.connection.execute(
+            "SELECT code FROM undo_problems WHERE record_id=1").fetchone(), ("permission",))
+        self.assertEqual(self.worker.completed.events[-1][1], 1)
+
+    def test_history_failure_moves_restored_file_back(self):
+        sorted_dir = self.root / "TXT"
+        sorted_dir.mkdir()
+        destination = sorted_dir / "a.txt"
+        destination.write_bytes(b"keep exact bytes")
+        original = self.root / "a.txt"
+        self.connection.execute("""CREATE TRIGGER reject_undo BEFORE UPDATE ON sorting_history
+            BEGIN SELECT RAISE(ABORT, 'injected history failure'); END""")
+        self.connection.commit()
+        self.worker.moves = [(1, str(original), str(destination), False)]
+        self.worker.run()
+        self.assertEqual(destination.read_bytes(), b"keep exact bytes")
+        self.assertFalse(original.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT undone FROM sorting_history WHERE id=1").fetchone(), (0,))
+        self.assertEqual(self.connection.execute(
+            "SELECT code FROM undo_problems WHERE record_id=1").fetchone(), ("database",))
+        self.assertEqual(self.worker.completed.events[-1][1], 1)
+
+    def test_failed_compensation_reports_file_location(self):
+        from unittest.mock import patch
+        sorted_dir = self.root / "TXT"
+        sorted_dir.mkdir()
+        destination = sorted_dir / "a.txt"
+        destination.write_bytes(b"keep exact bytes")
+        original = self.root / "a.txt"
+        self.connection.execute("""CREATE TRIGGER reject_undo BEFORE UPDATE ON sorting_history
+            BEGIN SELECT RAISE(ABORT, 'injected history failure'); END""")
+        self.connection.commit()
+        self.worker.moves = [(1, str(original), str(destination), False)]
+        actual_move = shutil.move
+        calls = 0
+
+        def fail_second_move(source, target):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise PermissionError("injected compensation failure")
+            return actual_move(source, target)
+
+        with patch.object(shutil, "move", side_effect=fail_second_move):
+            self.worker.run()
+        self.assertEqual(original.read_bytes(), b"keep exact bytes")
+        self.assertFalse(destination.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT undone FROM sorting_history WHERE id=1").fetchone(), (0,))
+        code, detail = self.connection.execute(
+            "SELECT code, detail FROM undo_problems WHERE record_id=1").fetchone()
+        self.assertEqual(code, "database")
+        self.assertIn(str(original), detail)
+        self.assertIn(str(destination), detail)
+        self.assertEqual(self.worker.completed.events[-1][1], 1)
+        self.assertFalse(self.worker.failed.events)
 
     def test_unsafe_undo_path_preserves_file_and_history(self):
         from unittest.mock import patch

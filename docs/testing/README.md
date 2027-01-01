@@ -25,7 +25,7 @@ Important limits found by inspection:
 
 - Tests use simplified table definitions rather than the production DatabaseManager initializer.
 - The archive-cleanup AST harness replaces is_path_redirect with a lambda. The separate undo-path guard suite now executes the production helper and tests a real Windows junction; the archive-cleanup harness itself still does not exercise that helper.
-- Signal instances are class attributes with shared event lists. Assertions that only check a non-empty event list can pass because an earlier test emitted an event. Proposed: clear/isolate signal recordings per test and assert each run's exact emissions.
+- Signal instances in the archive-cleanup AST harness are class attributes with shared event lists. Its `setUp` now clears those lists for each test. Continue asserting the current run's exact result rather than treating any prior signal as evidence.
 - timestamp_now is not included in the extracted namespace. Future tests entering record_problem need the real helper or an explicit deterministic replacement.
 - The other-session test uses a named directory, not an actual second session's history records.
 - Pre-cancellation is not evidence of cancellation during a move or while paused.
