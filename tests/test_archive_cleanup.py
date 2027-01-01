@@ -196,6 +196,66 @@ class ArchiveCleanupTests(unittest.TestCase):
         self.assertTrue(original.is_dir())
         self.assertIn("folder_occupied", self.worker.problem_counts)
 
+    def test_undo_sessions_preserve_each_other_then_clear_shared_archive(self):
+        self.own()
+        sorted_dir = self.root / "TXT"
+        sorted_dir.mkdir()
+        current_sorted = sorted_dir / "a.txt"
+        other_sorted = sorted_dir / "b.txt"
+        current_sorted.write_bytes(b"current file")
+        other_sorted.write_bytes(b"other file")
+        current_original = self.root / "a.txt"
+        other_original = self.root / "b.txt"
+        self.connection.execute("INSERT INTO sorting_history VALUES (2, 'other', ?, ?, 0)",
+                                (str(other_original), str(other_sorted)))
+
+        current_folder = self.root / "CurrentFolder"
+        other_folder = self.root / "OtherFolder"
+        current_archived = self.archive / "CurrentFolder"
+        other_archived = self.archive / "OtherFolder"
+        current_archived.mkdir()
+        other_archived.mkdir()
+        (current_archived / "keep.txt").write_bytes(b"current folder")
+        (other_archived / "keep.txt").write_bytes(b"other folder")
+        self.connection.execute("INSERT INTO archived_folders VALUES (1, 'current', ?, ?, 0)",
+                                (str(current_folder), str(current_archived)))
+        self.connection.execute("INSERT INTO archived_folders VALUES (2, 'other', ?, ?, 0)",
+                                (str(other_folder), str(other_archived)))
+        self.connection.commit()
+
+        self.worker.moves = [(1, str(current_original), str(current_sorted), False)]
+        self.worker.archived_folders = [(1, str(current_folder), str(current_archived))]
+        self.worker.run()
+
+        self.assertEqual(current_original.read_bytes(), b"current file")
+        self.assertEqual((current_folder / "keep.txt").read_bytes(), b"current folder")
+        self.assertEqual(other_sorted.read_bytes(), b"other file")
+        self.assertEqual((other_archived / "keep.txt").read_bytes(), b"other folder")
+        self.assertFalse(other_original.exists())
+        self.assertFalse(other_folder.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT batch_id, undone FROM sorting_history ORDER BY id").fetchall(),
+            [("current", 1), ("other", 0)])
+        self.assertEqual(self.connection.execute(
+            "SELECT batch_id, restored FROM archived_folders ORDER BY id").fetchall(),
+            [("current", 1), ("other", 0)])
+        self.assertEqual(self.connection.execute(
+            "SELECT DISTINCT batch_id FROM archive_cleanup_problems").fetchall(),
+            [("current",)])
+
+        other_worker = Worker(self.db, [(2, str(other_original), str(other_sorted), False)],
+                              [(2, str(other_folder), str(other_archived))], batch_id="other")
+        other_worker.run()
+        self.assertEqual(other_original.read_bytes(), b"other file")
+        self.assertEqual((other_folder / "keep.txt").read_bytes(), b"other folder")
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT undone FROM sorting_history ORDER BY id").fetchall(), [(1,), (1,)])
+        self.assertEqual(self.connection.execute(
+            "SELECT restored FROM archived_folders ORDER BY id").fetchall(), [(1,), (1,)])
+        self.assertEqual(self.connection.execute(
+            "SELECT COUNT(*) FROM archive_cleanup_problems").fetchone(), (0,))
+
     def test_file_restore_and_archive_cleanup(self):
         self.own()
         (self.root / "TXT").mkdir()
