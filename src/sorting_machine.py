@@ -424,6 +424,8 @@ def diagnose_archived_folder(original: Path, archived: Path) -> str:
     """Explain why an archived folder is not back. This function is read-only."""
     try:
         if not archived.is_dir():
+            if original.is_dir():
+                return "folder_untracked"
             return "folder_missing"
         if original.exists():
             return "folder_occupied"
@@ -1840,10 +1842,18 @@ class ReverseSortWorker(QThread):
 
                     # Best-effort rollback keeps the folder tracked.
                     if original.exists() and not archived.exists():
-                        shutil.move(
-                            str(original),
-                            str(archived),
-                        )
+                        try:
+                            shutil.move(
+                                str(original),
+                                str(archived),
+                            )
+                        except (OSError, shutil.Error):
+                            # The physical folder moved, but history did not.
+                            # The refresh worker diagnoses this path mismatch
+                            # after restart too.
+                            self.problem_counts["folder_untracked"] = (
+                                self.problem_counts.get("folder_untracked", 0) + 1
+                            )
                     continue
 
                 restored_folders += 1
@@ -2093,7 +2103,11 @@ class HistoryRefreshWorker(QThread):
         """
         total = len(batch_records)
         has_recorded = any(row[0] in recorded_problems for row in batch_records)
-        started = undone_count > 0 or has_recorded or bool(cleanup_warnings)
+        folder_mismatch = any(
+            diagnose_archived_folder(Path(original), Path(archived)) == "folder_untracked"
+            for original, archived in archived_left
+        )
+        started = undone_count > 0 or has_recorded or bool(cleanup_warnings) or folder_mismatch
 
         if not started or (undone_count == total and not archived_left and not cleanup_warnings):
             return None
@@ -2260,6 +2274,10 @@ class HistoryRefreshWorker(QThread):
                 total_files = len(batch_records)
                 batch_warnings = cleanup_warnings.get(batch_id, [])
                 archived_left = folders_still_archived.get(batch_id, [])
+                folder_mismatch = any(
+                    diagnose_archived_folder(Path(original), Path(archived)) == "folder_untracked"
+                    for original, archived in archived_left
+                )
                 if undone_count == total_files and archived_left:
                     undo_status = "Folders pending"
                 elif undone_count == total_files and batch_warnings:
@@ -2268,6 +2286,8 @@ class HistoryRefreshWorker(QThread):
                     undo_status = "Fully undone"
                 elif undone_count:
                     undo_status = f"Partially undone ({undone_count}/{total_files})"
+                elif folder_mismatch:
+                    undo_status = "Folders need review"
                 else:
                     undo_status = "Not undone"
 
@@ -6286,14 +6306,14 @@ def make_pill_label(text: str, color: str) -> QLabel:
 def undo_status_color(status: str) -> str:
     if status.startswith("Fully"):
         return Theme.SUCCESS
-    if status.startswith(("Partially", "Restored with", "Folders pending")):
+    if status.startswith(("Partially", "Restored with", "Folders pending", "Folders need review")):
         return Theme.WARNING
     return Theme.MUTED
 
 
 # Leftovers that another Undo cannot bring back: the file is gone, or a
 # folder of the same name is already at the original location.
-UNRECOVERABLE_PROBLEMS = {"missing", "folder_missing", "folder_occupied"}
+UNRECOVERABLE_PROBLEMS = {"missing", "folder_missing", "folder_occupied", "folder_untracked"}
 
 
 def session_can_undo(session: dict) -> bool:
@@ -6480,6 +6500,11 @@ UNDO_PROBLEMS = {
         "Folder no longer in Archives",
         "This empty folder was moved, renamed, or deleted from Archives after sorting.",
         "Nothing to fix unless you need the empty folder back.",
+    ),
+    "folder_untracked": (
+        "Folder is at its original location",
+        "The folder is no longer in Archives, but history could not confirm its restoration.",
+        "Check the original and Archives paths before changing or deleting either folder.",
     ),
     "folder_occupied": (
         "A folder with this name is already back",

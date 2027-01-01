@@ -12,7 +12,8 @@ from typing import Optional
 source = Path(__file__).parents[1] / "src" / "sorting_machine.py"
 tree = ast.parse(source.read_text(encoding="utf-8"))
 names = {"ensure_archive_tracking", "create_archive_root", "ReverseSortWorker",
-         "HistoryRefreshWorker", "diagnose_archived_folder", "classify_move_error"}
+         "HistoryRefreshWorker", "diagnose_archived_folder", "diagnose_unrestored_file",
+         "classify_move_error"}
 class Signal:
     def __init__(self, *args): self.events = []
     def emit(self, *args): self.events.append(args)
@@ -55,6 +56,87 @@ class ArchiveCleanupTests(unittest.TestCase):
 
     def own(self):
         namespace["create_archive_root"](self.connection, self.archive)
+
+    def archived_work_folder(self):
+        self.own()
+        original = self.root / "Work"
+        archived = self.archive / "Work"
+        archived.mkdir()
+        (archived / "keep.txt").write_bytes(b"folder content stays intact")
+        self.connection.execute("INSERT INTO archived_folders VALUES (1, 'current', ?, ?, 0)",
+                                (str(original), str(archived)))
+        self.connection.commit()
+        self.worker.archived_folders = [(1, str(original), str(archived))]
+        return original, archived
+
+    def test_denied_archived_folder_move_preserves_content_and_history(self):
+        from unittest.mock import patch
+        original, archived = self.archived_work_folder()
+        with patch.object(shutil, "move", side_effect=PermissionError("denied")):
+            self.worker.run()
+        self.assertEqual((archived / "keep.txt").read_bytes(), b"folder content stays intact")
+        self.assertFalse(original.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT restored FROM archived_folders WHERE id=1").fetchone(), (0,))
+        self.assertEqual(self.worker.problem_counts.get("folder_pending"), 1)
+        self.assertTrue(self.worker.completed.events)
+        self.assertFalse(self.worker.failed.events)
+
+    def test_archived_folder_history_failure_moves_folder_back(self):
+        original, archived = self.archived_work_folder()
+        self.connection.execute("""CREATE TRIGGER reject_folder_update
+            BEFORE UPDATE ON archived_folders
+            BEGIN SELECT RAISE(ABORT, 'injected history failure'); END""")
+        self.connection.commit()
+        self.worker.run()
+        self.assertEqual((archived / "keep.txt").read_bytes(), b"folder content stays intact")
+        self.assertFalse(original.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT restored FROM archived_folders WHERE id=1").fetchone(), (0,))
+        self.assertEqual(self.worker.problem_counts.get("folder_pending"), 1)
+        self.assertTrue(self.worker.completed.events)
+        self.assertFalse(self.worker.failed.events)
+
+    def test_archived_folder_failed_compensation_remains_visible_after_restart(self):
+        from unittest.mock import patch
+        original, archived = self.archived_work_folder()
+        self.connection.execute("""CREATE TRIGGER reject_folder_update
+            BEFORE UPDATE ON archived_folders
+            BEGIN SELECT RAISE(ABORT, 'injected history failure'); END""")
+        self.connection.commit()
+        actual_move = shutil.move
+        calls = 0
+
+        def fail_second_move(source, target):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise PermissionError("injected compensation failure")
+            return actual_move(source, target)
+
+        with patch.object(shutil, "move", side_effect=fail_second_move):
+            self.worker.run()
+        self.assertEqual((original / "keep.txt").read_bytes(), b"folder content stays intact")
+        self.assertFalse(archived.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT restored FROM archived_folders WHERE id=1").fetchone(), (0,))
+        self.assertEqual(self.worker.problem_counts.get("folder_untracked"), 1)
+        self.assertTrue(self.worker.completed.events)
+        self.assertFalse(self.worker.failed.events)
+
+        self.connection.execute("ALTER TABLE sorting_history ADD COLUMN filename TEXT")
+        self.connection.execute("ALTER TABLE sorting_history ADD COLUMN timestamp TEXT")
+        self.connection.execute("ALTER TABLE sorting_history ADD COLUMN created_folder INTEGER DEFAULT 0")
+        self.connection.execute("UPDATE sorting_history SET filename='a.txt', timestamp='2020'")
+        self.connection.commit()
+        refresh = namespace["HistoryRefreshWorker"](self.db)
+        refresh.completed.events.clear()
+        refresh.failed.events.clear()
+        refresh.run()
+        self.assertFalse(refresh.failed.events, refresh.failed.events)
+        sessions, _ = refresh.completed.events[-1]
+        self.assertEqual(sessions[0]["undo_status"], "Folders need review")
+        self.assertEqual(sessions[0]["problems"]["folders"][0]["code"], "folder_untracked")
 
     def test_no_archive_records_and_repeated_cycles(self):
         for _ in range(3):
