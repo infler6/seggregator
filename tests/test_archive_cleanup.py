@@ -1,9 +1,12 @@
 """Filesystem regression tests without requiring the GUI runtime."""
 import ast
 import errno
+import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -277,6 +280,39 @@ class ArchiveCleanupTests(unittest.TestCase):
         with patch.object(shutil, "move", side_effect=PermissionError("denied")):
             self.worker.run()
         self.assertEqual(destination.read_bytes(), b"keep exact bytes")
+        self.assertFalse(original.exists())
+        self.assertEqual(self.connection.execute(
+            "SELECT undone FROM sorting_history WHERE id=1").fetchone(), (0,))
+        self.assertEqual(self.connection.execute(
+            "SELECT code FROM undo_problems WHERE record_id=1").fetchone(), ("permission",))
+        self.assertEqual(self.worker.completed.events[-1][1], 1)
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL test")
+    def test_real_windows_acl_denial_preserves_file_and_history(self):
+        identity = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
+                                  capture_output=True, text=True, check=True)
+        match = re.search(r"S-\d+(?:-\d+)+", identity.stdout)
+        if match is None:
+            self.skipTest("Could not determine the current Windows SID")
+        sid = f"*{match.group(0)}"
+        sorted_dir = self.root / "TXT"
+        sorted_dir.mkdir()
+        destination = sorted_dir / "a.txt"
+        destination.write_bytes(b"real access denied fixture")
+        original = self.root / "a.txt"
+        self.worker.moves = [(1, str(original), str(destination), False)]
+
+        deny = subprocess.run(["icacls", str(destination), "/deny", f"{sid}:(D)"],
+                              capture_output=True, text=True)
+        if deny.returncode:
+            self.skipTest(f"Could not set a disposable ACL: {deny.stderr.strip()}")
+        try:
+            self.worker.run()
+        finally:
+            restore = subprocess.run(["icacls", str(destination), "/remove:d", sid],
+                                     capture_output=True, text=True)
+        self.assertEqual(restore.returncode, 0, restore.stderr)
+        self.assertEqual(destination.read_bytes(), b"real access denied fixture")
         self.assertFalse(original.exists())
         self.assertEqual(self.connection.execute(
             "SELECT undone FROM sorting_history WHERE id=1").fetchone(), (0,))
